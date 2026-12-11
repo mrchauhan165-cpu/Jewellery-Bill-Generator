@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Jewellery Bill</string>
-    <string name="title_activity_main">Jewellery Bill</string>
+    <string name="app_name">GoldenBill</string>
+    <string name="title_activity_main">GoldenBill</string>
     <string name="package_name">com.jewellerybill.generator</string>
     <string name="custom_url_scheme">com.jewellerybill.generator</string>
 </resources>

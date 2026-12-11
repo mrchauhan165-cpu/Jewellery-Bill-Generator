@@ -78,8 +78,42 @@ test('new print and visual refresh is versioned for Android upgrade', () => {
   const gradle = read('android', 'app', 'build.gradle');
   const code = gradle.match(/versionCode\s+(\d+)/);
   assert.ok(code, 'build.gradle declares a versionCode');
-  assert.ok(Number(code[1]) >= 7, 'versionCode must increase for the native printer panel fix');
-  assert.match(gradle, /versionName\s+"1\.6"/);
+  assert.ok(Number(code[1]) >= 8, 'versionCode must increase for the GoldenBill update');
+  assert.match(gradle, /versionName\s+"1\.7"/);
+  assert.match(gradle, /applicationId\s+"com\.jewellerybill\.generator"/, 'keep the existing package id so installations update instead of duplicating');
+});
+
+test('GoldenBill brand name is used without changing its Android package identity', () => {
+  const config = JSON.parse(read('capacitor.config.json'));
+  const strings = read('android', 'app', 'src', 'main', 'res', 'values', 'strings.xml');
+  const html = read('index.html');
+  assert.equal(config.appName, 'GoldenBill');
+  assert.equal(config.appId, 'com.jewellerybill.generator');
+  assert.ok(strings.includes('<string name="app_name">GoldenBill</string>'));
+  assert.match(html, /<title>GoldenBill/);
+  assert.ok(html.includes('class="brand-name">GoldenBill</div>'));
+});
+
+test('GoldenBill launcher icon includes the invoice and gemstone branding at all densities', () => {
+  const icon = read('assets', 'goldenbill-icon.svg');
+  assert.match(icon, /GoldenBill/);
+  assert.ok(icon.includes('>GB</text>'));
+  for (const density of ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {
+    const png = fs.readFileSync(path.join(ROOT, 'android', 'app', 'src', 'main', 'res', `mipmap-${density}`, 'ic_launcher.png'));
+    assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    assert.ok(png.length > 1000, `${density} launcher icon is not empty`);
+    assert.ok(fs.existsSync(path.join(ROOT, 'android', 'app', 'src', 'main', 'res', `mipmap-${density}`, 'ic_launcher_foreground.png')));
+  }
+});
+
+test('CI requires the stable signing key before publishing an update APK', () => {
+  const workflow = read('.github', 'workflows', 'android.yml');
+  const gradle = read('android', 'app', 'build.gradle');
+  assert.match(workflow, /GOLDENBILL_SIGNING_KEYSTORE_BASE64/);
+  assert.match(workflow, /GOLDENBILL_SIGNING_KEYSTORE_PASSWORD/);
+  assert.match(workflow, /if: steps\.signing\.outputs\.enabled == 'true'/);
+  assert.match(gradle, /goldenbill-upload\.p12/);
+  assert.match(gradle, /signingConfigs\.goldenbillUpload/);
 });
 
 test('capacitor config does not enable a second inset mechanism', () => {
