@@ -32,7 +32,17 @@ jobs:
           npm run android:sync
       - name: Build debug APK
         working-directory: android
-        run: ./gradlew assembleDebug
+        run: |
+          set -o pipefail
+          ./gradlew assembleDebug --stacktrace --info 2>&1 | tee ../gradle-apk-build.log
+      - name: Upload Gradle diagnostics if the APK build fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-apk-build-log
+          path: gradle-apk-build.log
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:

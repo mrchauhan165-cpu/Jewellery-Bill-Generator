@@ -78,8 +78,8 @@ test('build identifies as versionCode >= 2 so the installed APK is verifiable', 
   const gradle = read('android', 'app', 'build.gradle');
   const code = gradle.match(/versionCode\s+(\d+)/);
   assert.ok(code, 'build.gradle declares a versionCode');
-  assert.ok(Number(code[1]) >= 4, 'versionCode must increase for the automatic sync and PDF share APK');
-  assert.match(gradle, /versionName\s+"1\.3"/);
+  assert.ok(Number(code[1]) >= 5, 'versionCode must increase for the automatic sync and PDF share APK');
+  assert.match(gradle, /versionName\s+"1\.4"/);
 });
 
 test('capacitor config does not enable a second inset mechanism', () => {
