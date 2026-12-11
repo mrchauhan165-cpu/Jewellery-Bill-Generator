@@ -29,12 +29,17 @@
     thermal: { css: '80mm auto', margin: '3mm' }
   };
 
+  var initialSettings = S.getSettings();
   var state = {
-    settings: S.getSettings(),
+    settings: initialSettings,
     bill: null,
     computed: null,
     view: 'editor',
-    preview: { template: 'classic', paper: 'a4', copies: 1 },
+    preview: {
+      template: initialSettings.invoiceTemplate || 'classic',
+      paper: initialSettings.invoicePaper || 'a4',
+      copies: Number(initialSettings.invoiceCopies) || 1
+    },
     lastSavedJson: '',
     customers: {}
   };
@@ -415,7 +420,10 @@
   /* ================================================================== */
 
   var scheduleDraftSave = U.debounce(function () {
-    if (state.bill) S.saveDraft(state.bill);
+    if (state.bill) {
+      S.saveDraft(state.bill);
+      scheduleDriveSync();
+    }
   }, 400);
 
   function recalc() {
@@ -496,6 +504,7 @@
     if (!bill.createdAt) bill.createdAt = new Date().toISOString();
     S.saveBill(bill);
     S.saveDraft(bill);
+    scheduleDriveSync();
     state.lastSavedJson = JSON.stringify(bill);
     updateBillCount();
     refreshCustomerList();
@@ -541,6 +550,9 @@
   }
 
   function renderPreview() {
+    $('#p-template').value = state.preview.template;
+    $('#p-paper').value = state.preview.paper;
+    $('#p-copies').value = String(state.preview.copies);
     var stage = $('#previewStage');
     stage.innerHTML = '';
     invoiceArticles().forEach(function (html) {
@@ -630,11 +642,31 @@
   }
 
   function shareWhatsApp() {
-    var text = INV.toText(state.bill, state.settings);
-    var phone = String((state.bill.customer && state.bill.customer.phone) || '').replace(/\D/g, '');
-    if (phone && phone.length === 10 && state.bill.currency === 'INR') phone = '91' + phone;
-    var url = 'https://wa.me/' + phone + '?text=' + encodeURIComponent(text);
-    window.open(url, '_blank', 'noopener');
+    var plugin = nativeBackupPlugin();
+    if (!plugin || typeof plugin.sharePdf !== 'function') {
+      toast('PDF sharing is available in the Android app. Use Print / Save PDF in the browser.', true);
+      return;
+    }
+    var bill = state.bill;
+    var paperKey = state.preview.paper;
+    var paper = PAPER[paperKey] || PAPER.a4;
+    getInvoiceCss().then(function (css) {
+      var width = paperKey === 'thermal' ? '80mm' : paperKey === 'a5' ? '148mm' : paperKey === 'letter' ? '216mm' : '210mm';
+      var padding = paperKey === 'thermal' ? '4mm 3mm' : '12mm';
+      var html = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+        '<title>' + esc((bill.invoiceNo || 'invoice') + ' — ' + state.settings.shopName) + '</title>' +
+        '<style>' + css + '\nbody{margin:0;background:#fff;font-family:Inter,system-ui,sans-serif}' +
+        '.sheet{background:#fff;margin:0 auto;padding:' + padding + ';width:' + width + ';max-width:100%;box-sizing:border-box;page-break-after:always}' +
+        '.sheet:last-child{page-break-after:auto}@page{size:' + paper.css + ';margin:' + paper.margin + '}</style></head><body class="paper-' + esc(paperKey) + '">' +
+        invoiceArticles().map(function (article) { return '<div class="sheet">' + article + '</div>'; }).join('') +
+        '</body></html>';
+      var filename = safeFilename(bill.invoiceNo || 'invoice') + '.pdf';
+      return plugin.sharePdf({ html: html, filename: filename, paper: paperKey });
+    }).then(function () {
+      toast('PDF ready — choose WhatsApp, then select the customer');
+    }).catch(function (err) {
+      toast((err && err.message) || 'Could not create or share the PDF', true);
+    });
   }
 
   /* ================================================================== */
@@ -709,6 +741,7 @@
       if (!confirm('Delete ' + (bill.invoiceNo || 'this bill') + '? This cannot be undone.')) return;
       S.deleteBill(bill.id);
       if (state.bill && state.bill.id === bill.id) { S.clearDraft(); loadBill(newBill(), ''); }
+      scheduleDriveSync();
       updateBillCount();
       renderHistory();
       toast('Deleted ' + (bill.invoiceNo || 'bill'));
@@ -780,6 +813,7 @@
   function saveRates() {
     state.settings.rates = readRatesGrid();
     S.saveSettings(state.settings);
+    scheduleDriveSync();
     renderSidebarRates();
     $('#ratesSaved').textContent = 'Saved at ' + new Date().toLocaleTimeString();
     toast('Rates saved');
@@ -861,6 +895,7 @@
     s.invoicePad = U.clamp(Math.floor(s.invoicePad) || 4, 1, 8);
     S.saveSettings(s);
     state.settings = S.getSettings();
+    scheduleDriveSync();
     renderSidebarRates();
     if (state.bill) { updateInvoicePlaceholder(); recalc(); }
     $('#settingsSaved').textContent = 'Saved';
@@ -888,29 +923,183 @@
     });
   }
 
+  function nativeBackupPlugin() {
+    var cap = window.Capacitor;
+    return cap && typeof cap.getPlatform === 'function' && cap.getPlatform() === 'android' &&
+      cap.Plugins && cap.Plugins.DriveBackup ? cap.Plugins.DriveBackup : null;
+  }
+
+  var driveSyncTimer = null;
+  var driveSyncInFlight = false;
+  var driveConnected = false;
+  var driveSyncPending = false;
+
+  function setDriveSyncStatus(text, isError) {
+    var el = $('#driveSyncStatus');
+    if (!el) return;
+    el.textContent = text;
+    el.classList.toggle('is-error', !!isError);
+  }
+
+  function applyBackupData(data, mode) {
+    var result = S.importAll(data, mode);
+    state.settings = S.getSettings();
+    state.preview.template = state.settings.invoiceTemplate || 'classic';
+    state.preview.paper = state.settings.invoicePaper || 'a4';
+    state.preview.copies = Number(state.settings.invoiceCopies) || 1;
+    renderSidebarRates();
+    updateBillCount();
+    refreshCustomerList();
+    renderSettingsForm();
+    var restoredDraft = S.getDraft();
+    if (restoredDraft && restoredDraft.items) {
+      var saved = S.getBill(restoredDraft.id);
+      loadBill(restoredDraft, saved ? JSON.stringify(saved) : '');
+    } else if (mode === 'sync') {
+      loadBill(newBill(), '');
+    }
+    if (state.view === 'preview') renderPreview();
+    return result;
+  }
+
+  function uploadDriveBackup() {
+    var plugin = nativeBackupPlugin();
+    if (!plugin) return Promise.resolve();
+    return plugin.uploadSyncBackup({ json: JSON.stringify(S.exportAll()) }).then(function () {
+      setDriveSyncStatus('Synced to Drive');
+    }).catch(function (err) {
+      setDriveSyncStatus('Sync pending — check internet / Drive access', true);
+      console.warn('Automatic Drive sync failed', err);
+    });
+  }
+
+  function scheduleDriveSync() {
+    if (!nativeBackupPlugin() || !driveConnected) return;
+    clearTimeout(driveSyncTimer);
+    setDriveSyncStatus('Changes waiting to sync…');
+    driveSyncTimer = setTimeout(function () {
+      if (driveSyncInFlight) { driveSyncPending = true; return; }
+      driveSyncInFlight = true;
+      uploadDriveBackup().finally(function () {
+        driveSyncInFlight = false;
+        if (driveSyncPending) {
+          driveSyncPending = false;
+          scheduleDriveSync();
+        }
+      });
+    }, 1600);
+  }
+
+  function syncFromDrive() {
+    var plugin = nativeBackupPlugin();
+    if (!plugin) return Promise.resolve();
+    if (driveSyncInFlight) { driveSyncPending = true; return Promise.resolve(); }
+    driveSyncInFlight = true;
+    setDriveSyncStatus('Checking Drive backup…');
+    return plugin.readSyncBackup().then(function (result) {
+      if (result.exists && result.json) {
+        var data = JSON.parse(result.json);
+        applyBackupData(data, 'sync');
+      }
+      return uploadDriveBackup();
+    }).catch(function (err) {
+      setDriveSyncStatus('Sync pending — check internet / Drive access', true);
+      console.warn('Could not sync with Drive', err);
+    }).finally(function () {
+      driveSyncInFlight = false;
+      if (driveSyncPending) {
+        driveSyncPending = false;
+        scheduleDriveSync();
+      }
+    });
+  }
+
+  function refreshDriveSyncStatus(syncNow) {
+    var plugin = nativeBackupPlugin();
+    if (!plugin) {
+      driveConnected = false;
+      setDriveSyncStatus('Auto sync is available in the Android app');
+      return;
+    }
+    plugin.getSyncStatus().then(function (result) {
+      driveConnected = !!result.connected;
+      $('#connectDriveBtn').textContent = result.connected ? 'Change Drive folder' : 'Connect Drive folder';
+      $('#disconnectDriveBtn').hidden = !result.connected;
+      if (result.connected) {
+        setDriveSyncStatus('Connected to selected folder' + (result.folder ? ': ' + result.folder : ''));
+        if (syncNow) syncFromDrive();
+      } else {
+        setDriveSyncStatus('Not connected — choose a Drive folder to enable auto sync');
+      }
+    }).catch(function () { driveConnected = false; setDriveSyncStatus('Could not check Drive connection', true); });
+  }
+
+  function connectDriveFolder() {
+    var plugin = nativeBackupPlugin();
+    if (!plugin) { toast('Automatic Drive sync is available in the Android app', true); return; }
+    plugin.connectDrive().then(function () {
+      refreshDriveSyncStatus(true);
+      toast('Drive folder connected');
+    }).catch(function (err) {
+      if (err && /cancel/i.test(err.message || '')) toast('Drive connection cancelled');
+      else toast((err && err.message) || 'Could not connect Drive folder', true);
+    });
+  }
+
+  function disconnectDriveSync() {
+    var plugin = nativeBackupPlugin();
+    if (!plugin) return;
+    if (!confirm('Turn off automatic sync? The existing backup file in Drive will not be deleted.')) return;
+    plugin.disconnectDrive().then(function () {
+      clearTimeout(driveSyncTimer);
+      refreshDriveSyncStatus(false);
+      toast('Automatic Drive sync turned off');
+    }).catch(function (err) { toast((err && err.message) || 'Could not disconnect Drive', true); });
+  }
+
   function exportBackup() {
-    download('jewellery-bills-backup-' + U.todayISO() + '.json', JSON.stringify(S.exportAll(), null, 2), 'application/json');
+    var filename = 'jewellery-bills-backup-' + U.todayISO() + '.json';
+    var json = JSON.stringify(S.exportAll(), null, 2);
+    var plugin = nativeBackupPlugin();
+    if (plugin) {
+      plugin.saveBackup({ filename: filename, json: json }).then(function (result) {
+        toast('Backup saved: ' + (result.name || filename));
+      }).catch(function (err) {
+        if (err && /cancel/i.test(err.message || '')) toast('Backup cancelled');
+        else toast((err && err.message) || 'Could not save backup', true);
+      });
+      return;
+    }
+    download(filename, json, 'application/json');
     toast('Backup downloaded');
+  }
+
+  function restoreBackupText(text) {
+    try {
+      var data = JSON.parse(text);
+      var replace = confirm('Replace ALL existing bills with the backup?\n\nOK = replace, Cancel = merge (keep existing and add missing).');
+      var res = applyBackupData(data, replace ? 'replace' : 'merge');
+      scheduleDriveSync();
+      toast('Restored ' + res.bills + ' bill(s) from backup');
+    } catch (err) {
+      toast(err.message || 'Could not read backup', true);
+    }
   }
 
   function importBackup(file) {
     var reader = new FileReader();
-    reader.onload = function () {
-      try {
-        var data = JSON.parse(reader.result);
-        var replace = confirm('Replace ALL existing bills with the backup?\n\nOK = replace, Cancel = merge (keep existing and add missing).');
-        var res = S.importAll(data, replace ? 'replace' : 'merge');
-        state.settings = S.getSettings();
-        renderSidebarRates();
-        updateBillCount();
-        refreshCustomerList();
-        renderSettingsForm();
-        toast('Restored ' + res.bills + ' bill(s) from backup');
-      } catch (err) {
-        toast(err.message || 'Could not read backup', true);
-      }
-    };
+    reader.onload = function () { restoreBackupText(reader.result); };
+    reader.onerror = function () { toast('Could not read backup file', true); };
     reader.readAsText(file);
+  }
+
+  function restoreBackup() {
+    var plugin = nativeBackupPlugin();
+    if (!plugin) { $('#importFile').click(); return; }
+    plugin.openBackup().then(function (result) { restoreBackupText(result.json); }).catch(function (err) {
+      if (err && /cancel/i.test(err.message || '')) toast('Restore cancelled');
+      else toast((err && err.message) || 'Could not open backup', true);
+    });
   }
 
   /* ================================================================== */
@@ -1055,14 +1244,33 @@
 
     // Preview
     $('#backToEditBtn').addEventListener('click', function () { showView('editor'); });
-    $('#p-template').addEventListener('change', function () { state.preview.template = this.value; renderPreview(); });
-    $('#p-paper').addEventListener('change', function () { state.preview.paper = this.value; renderPreview(); });
-    $('#p-copies').addEventListener('change', function () { state.preview.copies = Number(this.value); renderPreview(); });
+    $('#p-template').addEventListener('change', function () {
+      state.preview.template = this.value;
+      state.settings.invoiceTemplate = state.preview.template;
+      S.saveSettings(state.settings);
+      scheduleDriveSync();
+      renderPreview();
+    });
+    $('#p-paper').addEventListener('change', function () {
+      state.preview.paper = this.value;
+      state.settings.invoicePaper = state.preview.paper;
+      S.saveSettings(state.settings);
+      scheduleDriveSync();
+      renderPreview();
+    });
+    $('#p-copies').addEventListener('change', function () {
+      state.preview.copies = Number(this.value);
+      state.settings.invoiceCopies = state.preview.copies;
+      S.saveSettings(state.settings);
+      scheduleDriveSync();
+      renderPreview();
+    });
     $('#printBtn').addEventListener('click', doPrint);
     $('#downloadHtmlBtn').addEventListener('click', downloadHtml);
     $('#shareTextBtn').addEventListener('click', shareText);
     $('#whatsappBtn').addEventListener('click', shareWhatsApp);
     window.addEventListener('resize', U.debounce(function () { if (state.view === 'preview') fitPreview(); }, 150));
+    window.addEventListener('online', function () { if (driveConnected) scheduleDriveSync(); });
 
     // History
     $('#histSearch').addEventListener('input', U.debounce(renderHistory, 120));
@@ -1107,7 +1315,10 @@
     });
     $('#logoClear').addEventListener('click', function () { state.settings.logo = ''; setImgPreview('#logoPreview', ''); $('#logoFile').value = ''; });
     $('#signClear').addEventListener('click', function () { state.settings.signature = ''; setImgPreview('#signPreview', ''); $('#signFile').value = ''; });
+    $('#connectDriveBtn').addEventListener('click', connectDriveFolder);
+    $('#disconnectDriveBtn').addEventListener('click', disconnectDriveSync);
     $('#exportBtn').addEventListener('click', exportBackup);
+    $('#importBtn').addEventListener('click', restoreBackup);
     $('#importFile').addEventListener('change', function () { if (this.files[0]) importBackup(this.files[0]); this.value = ''; });
     $('#resetBtn').addEventListener('click', function () {
       if (!confirm('Erase ALL bills and settings stored in this browser? Take a backup first if needed.')) return;
@@ -1159,6 +1370,7 @@
       loadBill(newBill(), '');
     }
     showView('editor');
+    refreshDriveSyncStatus(true);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

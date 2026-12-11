@@ -133,7 +133,10 @@ input, select, textarea, output, .input {
 }
 textarea { resize: vertical; min-height: 38px; }
 input:focus, select:focus, textarea:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(184,134,11,.14); }
-input[type=number] { font-variant-numeric: tabular-nums; }
+input[type=number] { font-variant-numeric: tabular-nums; appearance: textfield; -moz-appearance: textfield; }
+input[type=number]::-webkit-inner-spin-button,
+input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+#driveSyncStatus.is-error { color: var(--red); }
 input::placeholder, textarea::placeholder { color: #a8a29e; }
 output { background: var(--surface-2); color: var(--ink-2); font-variant-numeric: tabular-nums; }
 select { appearance: none; -webkit-appearance: none; padding-right: 26px; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2378716c' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 10px center; }

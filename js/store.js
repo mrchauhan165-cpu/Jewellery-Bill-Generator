@@ -7,7 +7,7 @@
 
   var U = root.JBUtils;
   var NS = 'jbg:';
-  var KEYS = { settings: NS + 'settings', bills: NS + 'bills', counter: NS + 'counter', draft: NS + 'draft' };
+  var KEYS = { settings: NS + 'settings', bills: NS + 'bills', counter: NS + 'counter', draft: NS + 'draft', draftAt: NS + 'draft-updated-at', deleted: NS + 'deleted-bills' };
 
   // Sensible defaults for a first run. Rates are meant to be replaced by the
   // shop's live board rate each morning (Settings → Metal rates).
@@ -35,6 +35,10 @@
     estimateNext: 1,
     defaultMakingType: 'per_gram',
     defaultWastage: 0,
+    invoiceTemplate: 'classic',
+    invoicePaper: 'a4',
+    invoiceCopies: 1,
+    updatedAt: '',
     rates: {                   // per gram
       '24K': 15480,
       '22K': 14190,
@@ -88,6 +92,7 @@
   }
 
   function saveSettings(s) {
+    s.updatedAt = new Date().toISOString();
     return write(KEYS.settings, s);
   }
 
@@ -128,10 +133,16 @@
     bill.updatedAt = new Date().toISOString();
     var i = list.findIndex(function (b) { return b.id === bill.id; });
     if (i >= 0) list[i] = bill; else list.unshift(bill);
+    var deleted = read(KEYS.deleted, {});
+    delete deleted[bill.id];
+    write(KEYS.deleted, deleted);
     return write(KEYS.bills, list);
   }
 
   function deleteBill(id) {
+    var deleted = read(KEYS.deleted, {});
+    deleted[id] = new Date().toISOString();
+    write(KEYS.deleted, deleted);
     return write(KEYS.bills, getBills().filter(function (b) { return b.id !== id; }));
   }
 
@@ -142,8 +153,14 @@
   /* ------------------------------ draft ------------------------------ */
 
   function getDraft() { return read(KEYS.draft, null); }
-  function saveDraft(bill) { return write(KEYS.draft, bill); }
-  function clearDraft() { localStorage.removeItem(KEYS.draft); }
+  function draftUpdatedAt() { return read(KEYS.draftAt, ''); }
+  function writeDraftAt(bill, updatedAt) {
+    if (bill) write(KEYS.draft, bill);
+    else localStorage.removeItem(KEYS.draft);
+    return write(KEYS.draftAt, updatedAt || new Date().toISOString());
+  }
+  function saveDraft(bill) { return writeDraftAt(bill, new Date().toISOString()); }
+  function clearDraft() { return writeDraftAt(null, new Date().toISOString()); }
 
   /* --------------------------- import/export -------------------------- */
 
@@ -153,23 +170,67 @@
       version: 1,
       exportedAt: new Date().toISOString(),
       settings: getSettings(),
-      bills: getBills()
+      bills: getBills(),
+      deletedBills: read(KEYS.deleted, {}),
+      draft: getDraft(),
+      draftUpdatedAt: draftUpdatedAt()
     };
   }
 
   function importAll(data, mode) {
     if (!data || data.app !== 'jewellery-bill-generator') throw new Error('Not a Jewellery Bill Generator backup file.');
-    if (data.settings) saveSettings(deepMerge(DEFAULT_SETTINGS, data.settings));
+    if (data.settings) {
+      var importedSettings = deepMerge(DEFAULT_SETTINGS, data.settings);
+      if (mode === 'sync') {
+        var localSettings = getSettings();
+        if (!localSettings.updatedAt || String(importedSettings.updatedAt || '') >= String(localSettings.updatedAt)) {
+          write(KEYS.settings, importedSettings);
+        }
+      } else {
+        saveSettings(importedSettings);
+      }
+    }
     var incoming = Array.isArray(data.bills) ? data.bills : [];
+    var deleted = mode === 'replace' ? (data.deletedBills || {}) : read(KEYS.deleted, {});
+    if (mode !== 'replace' && data.deletedBills && typeof data.deletedBills === 'object') {
+      Object.keys(data.deletedBills).forEach(function (id) {
+        var incomingDeleteAt = String(data.deletedBills[id] || '');
+        if (incomingDeleteAt > String(deleted[id] || '')) deleted[id] = incomingDeleteAt;
+      });
+    }
     if (mode === 'replace') {
       write(KEYS.bills, incoming);
     } else {
       var existing = getBills();
       var byId = {};
-      existing.forEach(function (b) { byId[b.id] = true; });
-      incoming.forEach(function (b) { if (!byId[b.id]) existing.push(b); });
+      existing.forEach(function (b, i) { byId[b.id] = i; });
+      incoming.forEach(function (bill) {
+        var index = byId[bill.id];
+        if (index == null) {
+          byId[bill.id] = existing.length;
+          existing.push(bill);
+        } else if (String(bill.updatedAt || '') > String(existing[index].updatedAt || '')) {
+          // When syncing the same bill from another device, keep the latest saved revision.
+          existing[index] = bill;
+        }
+      });
       existing.sort(function (a, b) { return String(b.updatedAt).localeCompare(String(a.updatedAt)); });
       write(KEYS.bills, existing);
+    }
+    write(KEYS.deleted, deleted);
+    var tombstones = deleted;
+    var kept = getBills().filter(function (bill) {
+      return !tombstones[bill.id] || String(bill.updatedAt || '') > String(tombstones[bill.id]);
+    });
+    if (kept.length !== getBills().length) write(KEYS.bills, kept);
+    if (mode === 'sync') {
+      var remoteDraftAt = String(data.draftUpdatedAt || '');
+      var localDraftAt = String(draftUpdatedAt() || '');
+      if (remoteDraftAt && (!localDraftAt || remoteDraftAt >= localDraftAt)) {
+        writeDraftAt(data.draft || null, remoteDraftAt);
+      }
+    } else if (Object.prototype.hasOwnProperty.call(data, 'draft')) {
+      writeDraftAt(data.draft || null, data.draftUpdatedAt || new Date().toISOString());
     }
     return { bills: incoming.length };
   }
