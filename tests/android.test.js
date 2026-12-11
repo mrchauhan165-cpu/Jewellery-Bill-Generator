@@ -78,8 +78,8 @@ test('build identifies as versionCode >= 2 so the installed APK is verifiable', 
   const gradle = read('android', 'app', 'build.gradle');
   const code = gradle.match(/versionCode\s+(\d+)/);
   assert.ok(code, 'build.gradle declares a versionCode');
-  assert.ok(Number(code[1]) >= 2, 'versionCode must be >= 2 (the broken APK from PR #5 was versionCode 1)');
-  assert.match(gradle, /versionName\s+"1\.1"/);
+  assert.ok(Number(code[1]) >= 4, 'versionCode must increase for the automatic sync and PDF share APK');
+  assert.match(gradle, /versionName\s+"1\.3"/);
 });
 
 test('capacitor config does not enable a second inset mechanism', () => {
@@ -143,6 +143,56 @@ test('android theme keeps the bar strips white with dark icons', () => {
   assert.match(v27, /<item name="android:windowLightNavigationBar">true<\/item>/);
   const base = read('android', 'app', 'src', 'main', 'res', 'values', 'styles.xml');
   assert.doesNotMatch(base, /windowLightNavigationBar/);
+});
+
+test('Android backup uses the system picker for Drive or local JSON files', () => {
+  const plugin = read('android', 'app', 'src', 'main', 'java', 'com', 'jewellerybill', 'generator', 'DriveBackupPlugin.java');
+  const activity = read('android', 'app', 'src', 'main', 'java', 'com', 'jewellerybill', 'generator', 'MainActivity.java');
+
+  assert.match(plugin, /@CapacitorPlugin\(name = "DriveBackup"\)/);
+  assert.match(plugin, /import androidx\.activity\.result\.ActivityResult;/);
+  assert.match(plugin, /import com\.getcapacitor\.annotation\.ActivityCallback;/);
+  assert.match(plugin, /Intent\.ACTION_CREATE_DOCUMENT/);
+  assert.match(plugin, /Intent\.ACTION_OPEN_DOCUMENT/);
+  assert.match(plugin, /Intent\.ACTION_OPEN_DOCUMENT_TREE/);
+  assert.match(plugin, /takePersistableUriPermission/);
+  assert.match(plugin, /uploadSyncBackup/);
+  assert.match(plugin, /readSyncBackup/);
+  assert.match(plugin, /DocumentsContract\.createDocument/);
+  assert.match(plugin, /application\/json/);
+  assert.match(plugin, /openOutputStream\(uri\)/);
+  assert.match(plugin, /openInputStream\(uri\)/);
+  assert.match(activity, /registerPlugin\(DriveBackupPlugin\.class\)/);
+  assert.doesNotMatch(plugin, /Drive API|googleapis|client_secret/i);
+});
+
+test('Android WhatsApp share creates and attaches a PDF with no text payload', () => {
+  const plugin = read('android', 'app', 'src', 'main', 'java', 'com', 'jewellerybill', 'generator', 'DriveBackupPlugin.java');
+  const app = read('js', 'app.js');
+  assert.match(plugin, /createPrintDocumentAdapter/);
+  assert.match(plugin, /Intent\.ACTION_SEND/);
+  assert.match(plugin, /send\.setType\("application\/pdf"\)/);
+  assert.match(plugin, /Intent\.EXTRA_STREAM/);
+  assert.doesNotMatch(plugin, /Intent\.EXTRA_TEXT/);
+  assert.match(app, /plugin\.sharePdf\(\{ html: html, filename: filename, paper: paperKey \}\)/);
+  assert.match(plugin, /MediaSize\.ISO_A5/);
+  assert.match(plugin, /MediaSize\.NA_LETTER/);
+  assert.match(plugin, /80 mm thermal/);
+});
+
+test('number inputs hide their increment and decrement spinners', () => {
+  const css = read('css', 'app.css');
+  assert.match(css, /input\[type=number\]::-webkit-inner-spin-button/);
+  assert.match(css, /input\[type=number\]::-webkit-outer-spin-button/);
+  assert.match(css, /appearance:\s*textfield/);
+});
+
+test('JSON export includes the in-progress draft and restore supports older backups', () => {
+  const store = read('js', 'store.js');
+  assert.match(store, /draft:\s*getDraft\(\)/);
+  assert.match(store, /hasOwnProperty\.call\(data, 'draft'\)/);
+  assert.match(store, /writeDraftAt\(data\.draft \|\| null, data\.draftUpdatedAt/);
+  assert.match(store, /if \(mode === 'sync'\)/);
 });
 
 test('android resource XML has no double hyphen inside a comment', () => {

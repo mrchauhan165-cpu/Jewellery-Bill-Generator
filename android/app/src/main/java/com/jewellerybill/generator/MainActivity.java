@@ -11,6 +11,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(DriveBackupPlugin.class);
         super.onCreate(savedInstanceState);
 
         final View content = findViewById(android.R.id.content);

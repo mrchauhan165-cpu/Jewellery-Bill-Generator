@@ -9,8 +9,9 @@ thermal paper.
 The same billing experience is available as a native Android APK and as a
 static website. The Android app bundles every web asset inside the APK, needs
 no server, and continues working without internet. Bills, settings, rates,
-images, and drafts are stored locally in the app's private WebView storage and
-can be backed up / restored as JSON.
+images, and drafts are stored locally in the app's private WebView storage.
+Android can keep a single JSON backup in a user-selected Google Drive folder
+through the system document provider; no Drive API key or server is required.
 
 ## Features
 
@@ -36,10 +37,10 @@ can be backed up / restored as JSON.
 **Output**
 - Live preview with three templates (Classic / Modern / Compact) and four
   paper sizes (A4 / A5 / Letter / 80 mm thermal).
-- Print or save as PDF straight from the browser; print Original + Duplicate
-  (+ Office copy) in one go.
-- Download a standalone HTML copy, copy a WhatsApp-friendly text summary or
-  open WhatsApp directly to the customer's number.
+- Print or save as PDF; print Original + Duplicate (+ Office copy) in one go.
+- On Android, create and attach the bill PDF to a WhatsApp share (user chooses
+  the chat and confirms sending); the WhatsApp action does not send text only.
+- Download a standalone HTML copy or copy a WhatsApp-friendly text summary.
 
 **Records & settings**
 - Saved bills with search, filters (invoices / estimates / due / paid),
@@ -49,13 +50,15 @@ can be backed up / restored as JSON.
   terms, footer) and billing defaults.
 - Today's rates board with "derive karat rates from 24K" and a quick
   calculator.
-- JSON backup / restore of everything.
+- Structured JSON backup / restore of settings, bills, current draft, and selected invoice template / paper / copy count. Android can sync one JSON snapshot to a user-selected Drive folder; PDFs are not part of that snapshot and are made on demand.
 - Keyboard shortcuts: `Ctrl/⌘+S` save, `Ctrl/⌘+P` preview → print.
 
 ## Running
 
-Just open `index.html` in a browser, or serve the folder with any static
-server:
+For a quick browser demo, open `index.html` or serve the folder with any
+static server. For normal Android use, install the APK; it contains the web
+assets and launches as a native Android app, without opening an HTML file in a
+browser:
 
 ```bash
 python3 -m http.server 8080
@@ -95,7 +98,29 @@ repository.
 
 Android data is private to the installed app and persists across app restarts
 and upgrades. Android removes it when the app is uninstalled or its storage is
-cleared, so use **Settings → Backup** before either action.
+cleared, so use **Settings → Save backup to Drive / files** before either
+action.
+
+### Google Drive automatic backup (no app/backend charge)
+
+In the Android app, open **Settings → Automatic Drive backup → Connect Drive
+folder**. In Android's folder picker, choose Google Drive, select the account if
+prompted, then choose a folder and grant access. The app keeps a persistent
+permission only for that folder and maintains one file named
+`jewellery-bill-autosync.json`. Bills/drafts/settings are written as structured
+JSON after local changes, and the current Drive snapshot is merged at app
+startup. It does not store PDFs. Internet is needed to sync; local billing
+continues offline and retries when the connection returns, on a later save, or at app restart. The permission can
+be removed with **Turn off auto sync** or in Android settings.
+
+This uses the user's own Drive account and its existing storage quota through
+Android's document provider; no Google API key, server, or separate API fee is
+needed. The snapshot counts against available Drive storage; charges may apply
+if the account's storage limit is exceeded. Keep one device editing at a time:
+this is a lightweight backup sync, not a real-time multi-user database. Manual
+**Save backup to Drive / files** and **Restore from Drive / files** remain
+available. Browser builds keep manual JSON export/import; automatic Drive sync
+is Android-only.
 
 ### Status bar and safe areas
 
