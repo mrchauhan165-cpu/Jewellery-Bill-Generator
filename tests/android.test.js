@@ -74,12 +74,12 @@ test('app module depends on androidx.core for the insets APIs', () => {
   assert.match(vars, /targetSdkVersion\s*=\s*35/);
 });
 
-test('build identifies as versionCode >= 2 so the installed APK is verifiable', () => {
+test('new print and visual refresh is versioned for Android upgrade', () => {
   const gradle = read('android', 'app', 'build.gradle');
   const code = gradle.match(/versionCode\s+(\d+)/);
   assert.ok(code, 'build.gradle declares a versionCode');
-  assert.ok(Number(code[1]) >= 5, 'versionCode must increase for the automatic sync and PDF share APK');
-  assert.match(gradle, /versionName\s+"1\.4"/);
+  assert.ok(Number(code[1]) >= 6, 'versionCode must increase for the print and UI update');
+  assert.match(gradle, /versionName\s+"1\.5"/);
 });
 
 test('capacitor config does not enable a second inset mechanism', () => {
@@ -178,6 +178,18 @@ test('Android WhatsApp share creates and attaches a PDF with no text payload', (
   assert.match(app, /plugin\.sharePdf\(\{ base64: uri\.substring/);
   assert.match(read('index.html'), /js\/html2pdf\.bundle\.min\.js/);
   assert.match(plugin, /application\/pdf/);
+});
+
+test('Print button opens the system print dialog immediately and is labeled Print', () => {
+  const html = read('index.html');
+  const app = read('js', 'app.js');
+  assert.ok(html.includes('id="printBtn"'));
+  assert.ok(html.includes('title="Open the printer dialog"'));
+  assert.ok(html.includes('> Print</button>'));
+  assert.ok(app.includes("$('#printBtn').addEventListener('click', doPrint);"));
+  const printFn = app.slice(app.indexOf('function doPrint()'), app.indexOf("window.addEventListener('afterprint'"));
+  assert.match(printFn, /window\.print\(\)/);
+  assert.doesNotMatch(printFn, /setTimeout/);
 });
 
 test('number inputs hide their increment and decrement spinners', () => {

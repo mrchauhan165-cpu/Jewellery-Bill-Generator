@@ -587,8 +587,15 @@
     root.innerHTML = invoiceArticles().join('');
     setPageStyle(state.preview.paper);
     document.body.classList.add('is-printing');
-    // Give the browser a tick to apply the class before opening the dialog.
-    setTimeout(function () { window.print(); }, 50);
+    // Invoke synchronously from the tap/click so Android opens its system printer UI directly.
+    // The browser applies the print stylesheet before rendering the dialog.
+    try {
+      window.print();
+    } catch (err) {
+      document.body.classList.remove('is-printing');
+      root.innerHTML = '';
+      toast('Could not open the printer dialog', true);
+    }
   }
 
   window.addEventListener('afterprint', function () {
