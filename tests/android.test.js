@@ -78,8 +78,8 @@ test('build identifies as versionCode >= 2 so the installed APK is verifiable', 
   const gradle = read('android', 'app', 'build.gradle');
   const code = gradle.match(/versionCode\s+(\d+)/);
   assert.ok(code, 'build.gradle declares a versionCode');
-  assert.ok(Number(code[1]) >= 4, 'versionCode must increase for the automatic sync and PDF share APK');
-  assert.match(gradle, /versionName\s+"1\.3"/);
+  assert.ok(Number(code[1]) >= 5, 'versionCode must increase for the automatic sync and PDF share APK');
+  assert.match(gradle, /versionName\s+"1\.4"/);
 });
 
 test('capacitor config does not enable a second inset mechanism', () => {
@@ -169,15 +169,15 @@ test('Android backup uses the system picker for Drive or local JSON files', () =
 test('Android WhatsApp share creates and attaches a PDF with no text payload', () => {
   const plugin = read('android', 'app', 'src', 'main', 'java', 'com', 'jewellerybill', 'generator', 'DriveBackupPlugin.java');
   const app = read('js', 'app.js');
-  assert.match(plugin, /createPrintDocumentAdapter/);
+  assert.match(plugin, /Base64\.decode\(base64, Base64\.DEFAULT\)/);
   assert.match(plugin, /Intent\.ACTION_SEND/);
   assert.match(plugin, /send\.setType\("application\/pdf"\)/);
   assert.match(plugin, /Intent\.EXTRA_STREAM/);
   assert.doesNotMatch(plugin, /Intent\.EXTRA_TEXT/);
-  assert.match(app, /plugin\.sharePdf\(\{ html: html, filename: filename, paper: paperKey \}\)/);
-  assert.match(plugin, /MediaSize\.ISO_A5/);
-  assert.match(plugin, /MediaSize\.NA_LETTER/);
-  assert.match(plugin, /80 mm thermal/);
+  assert.match(app, /window\.html2pdf\(\)/);
+  assert.match(app, /plugin\.sharePdf\(\{ base64: uri\.substring/);
+  assert.match(read('index.html'), /js\/html2pdf\.bundle\.min\.js/);
+  assert.match(plugin, /application\/pdf/);
 });
 
 test('number inputs hide their increment and decrement spinners', () => {

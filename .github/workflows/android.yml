@@ -32,7 +32,27 @@ jobs:
           npm run android:sync
       - name: Build debug APK
         working-directory: android
-        run: ./gradlew assembleDebug
+        run: |
+          set -o pipefail
+          ./gradlew assembleDebug --stacktrace --info 2>&1 | tee ../gradle-apk-build.log
+      - name: Summarize Gradle failure in check annotations
+        if: failure()
+        run: |
+          if [ -f gradle-apk-build.log ]; then
+            echo '### Gradle APK build diagnostics' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 120 gradle-apk-build.log >> "$GITHUB_STEP_SUMMARY"
+            grep -E '(^e: |error:|What went wrong:|Execution failed|Could not resolve|Could not find|BUILD FAILED|^\* Exception is:)' gradle-apk-build.log | tail -n 25 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+          fi
+      - name: Upload Gradle diagnostics if the APK build fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-apk-build-log
+          path: gradle-apk-build.log
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:

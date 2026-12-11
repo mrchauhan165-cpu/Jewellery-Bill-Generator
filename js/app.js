@@ -649,19 +649,29 @@
     }
     var bill = state.bill;
     var paperKey = state.preview.paper;
-    var paper = PAPER[paperKey] || PAPER.a4;
+    if (typeof window.html2pdf !== 'function') {
+      toast('PDF generator did not load. Reopen the app and try again.', true);
+      return;
+    }
     getInvoiceCss().then(function (css) {
       var width = paperKey === 'thermal' ? '80mm' : paperKey === 'a5' ? '148mm' : paperKey === 'letter' ? '216mm' : '210mm';
       var padding = paperKey === 'thermal' ? '4mm 3mm' : '12mm';
-      var html = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
-        '<title>' + esc((bill.invoiceNo || 'invoice') + ' — ' + state.settings.shopName) + '</title>' +
-        '<style>' + css + '\nbody{margin:0;background:#fff;font-family:Inter,system-ui,sans-serif}' +
-        '.sheet{background:#fff;margin:0 auto;padding:' + padding + ';width:' + width + ';max-width:100%;box-sizing:border-box;page-break-after:always}' +
-        '.sheet:last-child{page-break-after:auto}@page{size:' + paper.css + ';margin:' + paper.margin + '}</style></head><body class="paper-' + esc(paperKey) + '">' +
-        invoiceArticles().map(function (article) { return '<div class="sheet">' + article + '</div>'; }).join('') +
-        '</body></html>';
+      var container = document.createElement('div');
+      container.innerHTML = '<style>' + css + '\n*{box-sizing:border-box}body{margin:0;background:#fff;font-family:Inter,system-ui,sans-serif}' +
+        '.sheet{background:#fff;margin:0 auto;padding:' + padding + ';width:' + width + ';max-width:100%;page-break-after:always}' +
+        '.sheet:last-child{page-break-after:auto}</style>' +
+        invoiceArticles().map(function (article) { return '<div class="sheet">' + article + '</div>'; }).join('');
+      container.style.cssText = 'position:fixed;left:-10000px;top:0;background:#fff;';
+      document.body.appendChild(container);
+      var format = paperKey === 'thermal' ? [80, 297] : paperKey === 'a5' ? 'a5' : paperKey === 'letter' ? 'letter' : 'a4';
       var filename = safeFilename(bill.invoiceNo || 'invoice') + '.pdf';
-      return plugin.sharePdf({ html: html, filename: filename, paper: paperKey });
+      var options = { margin: paperKey === 'thermal' ? 0 : 5,
+        image: { type: 'jpeg', quality: 0.98 }, html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
+        jsPDF: { unit: 'mm', format: format, orientation: 'portrait' }, pagebreak: { mode: ['css', 'legacy'] } };
+      return window.html2pdf().set(options).from(container).outputPdf('datauristring').then(function (uri) {
+        container.remove();
+        return plugin.sharePdf({ base64: uri.substring(uri.indexOf(',') + 1), filename: filename });
+      }, function (err) { container.remove(); throw err; });
     }).then(function () {
       toast('PDF ready — choose WhatsApp, then select the customer');
     }).catch(function (err) {

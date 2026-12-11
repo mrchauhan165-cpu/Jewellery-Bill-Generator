@@ -13,4 +13,8 @@ fs.mkdirSync(out, { recursive: true });
 for (const entry of entries) {
   fs.cpSync(path.join(root, entry), path.join(out, entry), { recursive: true });
 }
-console.log(`Copied ${entries.join(', ')} to ${path.relative(root, out)}/`);
+fs.copyFileSync(
+  path.join(root, 'node_modules/html2pdf.js/dist/html2pdf.bundle.min.js'),
+  path.join(out, 'js/html2pdf.bundle.min.js')
+);
+console.log(`Copied ${entries.join(', ')} and bundled PDF generator to ${path.relative(root, out)}/`);
