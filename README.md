@@ -1,4 +1,4 @@
-# Jewellery Bill Generator
+# GoldenBill — Jewellery Billing
 
 A fast, offline-first web app for jewellers to create GST-ready invoices and
 estimates for gold, silver, platinum and diamond jewellery — with per-gram
@@ -90,11 +90,19 @@ into the native project. The generated `www/` staging directory is intentionally
 ignored; the synced assets in the Android project are committed so it can also
 be opened directly in Android Studio.
 
-GitHub Actions also tests and builds an APK on pull requests, pushes to `main`,
-and manual runs. Download `jewellery-bill-debug-apk` from the workflow run's
-Artifacts section. A Play Store/release APK or AAB must be signed with the
-owner's private release keystore; no private signing credentials belong in this
-repository.
+GitHub Actions tests and compiles the Android app on pull requests, pushes to `main`,
+and manual runs. To publish an installable update APK, configure the repository
+Actions secrets `GOLDENBILL_SIGNING_KEYSTORE_BASE64` and
+`GOLDENBILL_SIGNING_KEYSTORE_PASSWORD`. The workflow uses that same private key
+for each APK and only uploads the APK artifact when stable signing is enabled.
+Keep the key safe and do not rotate it: Android only permits an in-place update
+when the package ID and signing key match. The package ID remains
+`com.jewellerybill.generator`.
+
+Older APKs built before stable signing may use a different CI debug key. Moving
+to the stable key can therefore require one uninstall/reinstall; back up and
+sync app data to Drive first, then reconnect the Drive folder after reinstall.
+Future APKs signed with the configured key can be installed as updates.
 
 Android data is private to the installed app and persists across app restarts
 and upgrades. Android removes it when the app is uninstalled or its storage is

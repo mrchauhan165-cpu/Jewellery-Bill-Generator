@@ -1,6 +1,6 @@
 {
   "appId": "com.jewellerybill.generator",
-  "appName": "Jewellery Bill",
+  "appName": "GoldenBill",
   "webDir": "www",
   "server": {
     "androidScheme": "https"

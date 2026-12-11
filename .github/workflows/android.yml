@@ -30,8 +30,26 @@ jobs:
         run: |
           npm test
           npm run android:sync
+      - name: Configure stable GoldenBill update signing
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.GOLDENBILL_SIGNING_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.GOLDENBILL_SIGNING_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > android/app/goldenbill-upload.p12
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "Stable update-signing key configured." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Stable signing secrets are not configured. The build can compile, but no installable APK artifact will be published because an ephemeral debug key cannot safely update an existing installation."
+            echo "### APK not published: signing setup required" >> "$GITHUB_STEP_SUMMARY"
+            echo "Configure GOLDENBILL_SIGNING_KEYSTORE_BASE64 and GOLDENBILL_SIGNING_KEYSTORE_PASSWORD in repository Actions secrets to publish an update-compatible APK." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Build debug APK
         working-directory: android
+        env:
+          GOLDENBILL_KEYSTORE_PASSWORD: ${{ secrets.GOLDENBILL_SIGNING_KEYSTORE_PASSWORD }}
         run: |
           set -o pipefail
           ./gradlew assembleDebug --stacktrace --info 2>&1 | tee ../gradle-apk-build.log
@@ -54,6 +72,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Upload installable APK
+        if: steps.signing.outputs.enabled == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: jewellery-bill-debug-apk

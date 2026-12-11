@@ -1,5 +1,8 @@
 apply plugin: 'com.android.application'
 
+def goldenBillSigningKeystore = file("goldenbill-upload.p12")
+def goldenBillSigningPassword = System.getenv("GOLDENBILL_KEYSTORE_PASSWORD")
+
 android {
     namespace "com.jewellerybill.generator"
     compileSdk rootProject.ext.compileSdkVersion
@@ -7,8 +10,8 @@ android {
         applicationId "com.jewellerybill.generator"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 6
-        versionName "1.5"
+        versionCode 8
+        versionName "1.7"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,7 +19,25 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        goldenbillUpload {
+            if (goldenBillSigningKeystore.exists()) {
+                storeFile goldenBillSigningKeystore
+                storeType "PKCS12"
+                storePassword goldenBillSigningPassword
+                keyAlias "goldenbill-upload"
+                keyPassword goldenBillSigningPassword
+            }
+        }
+    }
     buildTypes {
+        debug {
+            // Use the repository's private, stable signing key when supplied by CI.
+            // Without it Gradle falls back to its per-run debug key; such APKs cannot upgrade.
+            if (goldenBillSigningKeystore.exists()) {
+                signingConfig signingConfigs.goldenbillUpload
+            }
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'

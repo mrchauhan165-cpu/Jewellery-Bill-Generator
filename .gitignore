@@ -4,5 +4,6 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+android/app/goldenbill-upload.p12
 .DS_Store
 *.log
