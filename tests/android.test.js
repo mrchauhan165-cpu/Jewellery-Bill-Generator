@@ -169,15 +169,15 @@ test('Android backup uses the system picker for Drive or local JSON files', () =
 test('Android WhatsApp share creates and attaches a PDF with no text payload', () => {
   const plugin = read('android', 'app', 'src', 'main', 'java', 'com', 'jewellerybill', 'generator', 'DriveBackupPlugin.java');
   const app = read('js', 'app.js');
-  assert.match(plugin, /createPrintDocumentAdapter/);
+  assert.match(plugin, /Base64\.decode\(base64, Base64\.DEFAULT\)/);
   assert.match(plugin, /Intent\.ACTION_SEND/);
   assert.match(plugin, /send\.setType\("application\/pdf"\)/);
   assert.match(plugin, /Intent\.EXTRA_STREAM/);
   assert.doesNotMatch(plugin, /Intent\.EXTRA_TEXT/);
-  assert.match(app, /plugin\.sharePdf\(\{ html: html, filename: filename, paper: paperKey \}\)/);
-  assert.match(plugin, /MediaSize\.ISO_A5/);
-  assert.match(plugin, /MediaSize\.NA_LETTER/);
-  assert.match(plugin, /80 mm thermal/);
+  assert.match(app, /window\.html2pdf\(\)/);
+  assert.match(app, /plugin\.sharePdf\(\{ base64: uri\.substring/);
+  assert.match(read('index.html'), /js\/html2pdf\.bundle\.min\.js/);
+  assert.match(plugin, /application\/pdf/);
 });
 
 test('number inputs hide their increment and decrement spinners', () => {

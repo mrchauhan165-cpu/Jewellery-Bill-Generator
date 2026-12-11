@@ -6,25 +6,15 @@ import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
-import android.os.Bundle;
-import android.os.CancellationSignal;
-import android.os.ParcelFileDescriptor;
-import android.print.PageRange;
-import android.print.PrintAttributes;
-import android.print.PrintDocumentAdapter;
-import android.print.PrintDocumentInfo;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
-import android.view.ViewGroup;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
-import android.widget.FrameLayout;
 import androidx.core.content.FileProvider;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import android.util.Base64;
 import java.nio.charset.StandardCharsets;
 import androidx.activity.result.ActivityResult;
 import com.getcapacitor.annotation.ActivityCallback;
@@ -262,87 +252,28 @@ public class DriveBackupPlugin extends Plugin {
 
     @PluginMethod
     public void sharePdf(PluginCall call) {
-        String html = call.getString("html");
+        String base64 = call.getString("base64");
         String filename = call.getString("filename");
-        if (html == null || html.isEmpty()) {
-            call.reject("No invoice content was provided");
+        if (base64 == null || base64.isEmpty()) {
+            call.reject("No PDF data was provided");
             return;
         }
         if (filename == null || filename.isEmpty()) filename = "invoice.pdf";
         final String safeName = filename.replaceAll("[^A-Za-z0-9._-]", "_");
-        final String document = html;
-        final String paper = call.getString("paper");
-        getActivity().runOnUiThread(() -> renderPdfAndShare(call, document, safeName, paper));
-    }
-
-    private void renderPdfAndShare(PluginCall call, String html, String filename, String paper) {
-        WebView webView = new WebView(getContext());
-        webView.getSettings().setJavaScriptEnabled(false);
-        webView.setLayoutParams(new FrameLayout.LayoutParams(900, 1200));
-        webView.setAlpha(0.01f);
-        FrameLayout content = getActivity().findViewById(android.R.id.content);
-        content.addView(webView);
-        File pdfFile = new File(getContext().getCacheDir(), filename);
-        webView.setWebViewClient(new WebViewClient() {
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                PrintDocumentAdapter adapter = view.createPrintDocumentAdapter(filename);
-                PrintAttributes attributes = new PrintAttributes.Builder()
-                    .setMediaSize(mediaSize(paper))
-                    .setResolution(new PrintAttributes.Resolution("invoice", "Invoice", 300, 300))
-                    .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
-                    .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
-                    .build();
-                adapter.onLayout(null, attributes, new CancellationSignal(), new PrintDocumentAdapter.LayoutResultCallback() {
-                    @Override
-                    public void onLayoutFinished(PrintDocumentInfo info, boolean changed) {
-                        try {
-                            ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(pdfFile,
-                                ParcelFileDescriptor.MODE_CREATE | ParcelFileDescriptor.MODE_TRUNCATE | ParcelFileDescriptor.MODE_READ_WRITE);
-                            adapter.onWrite(new PageRange[] { PageRange.ALL_PAGES }, descriptor, new CancellationSignal(),
-                                new PrintDocumentAdapter.WriteResultCallback() {
-                                    @Override
-                                    public void onWriteFinished(PageRange[] pages) {
-                                        try { descriptor.close(); } catch (Exception ignored) { }
-                                        content.removeView(webView);
-                                        webView.destroy();
-                                        sendPdf(call, pdfFile, filename);
-                                    }
-
-                                    @Override
-                                    public void onWriteFailed(CharSequence error) {
-                                        try { descriptor.close(); } catch (Exception ignored) { }
-                                        content.removeView(webView);
-                                        webView.destroy();
-                                        call.reject("Could not create invoice PDF: " + error);
-                                    }
-                                });
-                        } catch (Exception e) {
-                            content.removeView(webView);
-                            webView.destroy();
-                            call.reject("Could not prepare invoice PDF: " + e.getMessage(), e);
-                        }
-                    }
-
-                    @Override
-                    public void onLayoutFailed(CharSequence error) {
-                        content.removeView(webView);
-                        webView.destroy();
-                        call.reject("Could not lay out invoice PDF: " + error);
-                    }
-                }, new Bundle());
+        try {
+            byte[] pdfBytes = Base64.decode(base64, Base64.DEFAULT);
+            if (pdfBytes.length < 5 || pdfBytes[0] != '%' || pdfBytes[1] != 'P' || pdfBytes[2] != 'D' || pdfBytes[3] != 'F' || pdfBytes[4] != '-') {
+                throw new IllegalArgumentException("The generated file is not a valid PDF");
             }
-        });
-        webView.loadDataWithBaseURL("https://localhost/", html, "text/html", "UTF-8", null);
-    }
-
-    private PrintAttributes.MediaSize mediaSize(String paper) {
-        if ("a5".equals(paper)) return PrintAttributes.MediaSize.ISO_A5;
-        if ("letter".equals(paper)) return PrintAttributes.MediaSize.NA_LETTER;
-        if ("thermal".equals(paper)) {
-            return new PrintAttributes.MediaSize("jbg_thermal", "80 mm thermal", 3150, 11693);
+            File pdfFile = new File(getContext().getCacheDir(), safeName);
+            try (FileOutputStream output = new FileOutputStream(pdfFile)) {
+                output.write(pdfBytes);
+                output.flush();
+            }
+            sendPdf(call, pdfFile, safeName);
+        } catch (Exception e) {
+            call.reject("Could not share invoice PDF: " + e.getMessage(), e);
         }
-        return PrintAttributes.MediaSize.ISO_A4;
     }
 
     private void sendPdf(PluginCall call, File pdfFile, String filename) {
