@@ -8,6 +8,18 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
+import android.graphics.Color;
+import android.os.Handler;
+import android.os.Looper;
+import android.print.PrintAttributes;
+import android.print.PrintDocumentAdapter;
+import android.print.PrintJob;
+import android.print.PrintManager;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import androidx.core.content.FileProvider;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -31,6 +43,9 @@ public class DriveBackupPlugin extends Plugin {
     private static final String PREFS = "jbg_drive_sync";
     private static final String TREE_KEY = "folder_uri";
     private static final String SYNC_FILE = "jewellery-bill-autosync.json";
+    private final Handler printHandler = new Handler(Looper.getMainLooper());
+    private WebView activePrintWebView;
+    private PrintJob activePrintJob;
 
     @PluginMethod
     public void connectDrive(PluginCall call) {
@@ -248,6 +263,108 @@ public class DriveBackupPlugin extends Plugin {
         } catch (Exception e) {
             call.reject("Could not read backup: " + e.getMessage(), e);
         }
+    }
+
+    @PluginMethod
+    public void printInvoice(PluginCall call) {
+        String html = call.getString("html");
+        String jobName = call.getString("jobName");
+        String paper = call.getString("paper");
+        if (html == null || html.isEmpty()) {
+            call.reject("No invoice content was provided");
+            return;
+        }
+        if (jobName == null || jobName.trim().isEmpty()) jobName = "Jewellery invoice";
+        final String document = html;
+        final String safeJobName = jobName.replaceAll("[^A-Za-z0-9 ._-]", "_");
+        final String paperSize = paper == null ? "a4" : paper;
+        getActivity().runOnUiThread(() -> startSystemPrint(call, document, safeJobName, paperSize));
+    }
+
+    private void startSystemPrint(PluginCall call, String html, String jobName, String paper) {
+        if (activePrintJob != null && !activePrintJob.isCompleted()
+                && !activePrintJob.isCancelled() && !activePrintJob.isFailed()) {
+            call.reject("A print job is already open");
+            return;
+        }
+        releasePrintWebView(activePrintWebView);
+        activePrintWebView = null;
+        activePrintJob = null;
+
+        WebView webView = new WebView(getContext());
+        webView.getSettings().setJavaScriptEnabled(false);
+        webView.setBackgroundColor(Color.WHITE);
+        webView.setAlpha(0.01f);
+        webView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(900, 1200);
+        ViewGroup content = getActivity().findViewById(android.R.id.content);
+        content.addView(webView, params);
+        activePrintWebView = webView;
+
+        webView.setWebViewClient(new WebViewClient() {
+            private boolean submitted;
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (submitted) return;
+                submitted = true;
+                try {
+                    PrintManager printManager = (PrintManager) getActivity().getSystemService(Context.PRINT_SERVICE);
+                    if (printManager == null) throw new IllegalStateException("Android printing is unavailable on this device");
+                    PrintDocumentAdapter adapter = view.createPrintDocumentAdapter(jobName);
+                    PrintAttributes attributes = new PrintAttributes.Builder()
+                        .setMediaSize(printMediaSize(paper))
+                        .setResolution(new PrintAttributes.Resolution("invoice", "Invoice", 300, 300))
+                        .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                        .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
+                        .build();
+                    activePrintJob = printManager.print(jobName, adapter, attributes);
+                    JSObject response = new JSObject();
+                    response.put("jobName", jobName);
+                    call.resolve(response);
+                    monitorPrintJob(activePrintJob, view);
+                } catch (Exception e) {
+                    releasePrintWebView(view);
+                    if (activePrintWebView == view) activePrintWebView = null;
+                    call.reject("Could not open Android printer selection: " + e.getMessage(), e);
+                }
+            }
+        });
+        webView.loadDataWithBaseURL("https://localhost/", html, "text/html", "UTF-8", null);
+    }
+
+    private PrintAttributes.MediaSize printMediaSize(String paper) {
+        if ("a5".equals(paper)) return PrintAttributes.MediaSize.ISO_A5;
+        if ("letter".equals(paper)) return PrintAttributes.MediaSize.NA_LETTER;
+        if ("thermal".equals(paper)) {
+            return new PrintAttributes.MediaSize("jbg_thermal", "80 mm thermal", 3150, 11693);
+        }
+        return PrintAttributes.MediaSize.ISO_A4;
+    }
+
+    private void monitorPrintJob(PrintJob job, WebView webView) {
+        printHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (webView != activePrintWebView) return;
+                if (job.isCompleted() || job.isCancelled() || job.isFailed()) {
+                    releasePrintWebView(webView);
+                    activePrintWebView = null;
+                    activePrintJob = null;
+                } else {
+                    printHandler.postDelayed(this, 1000);
+                }
+            }
+        }, 1000);
+    }
+
+    private void releasePrintWebView(WebView webView) {
+        if (webView == null) return;
+        if (webView.getParent() instanceof ViewGroup) {
+            ((ViewGroup) webView.getParent()).removeView(webView);
+        }
+        webView.stopLoading();
+        webView.destroy();
     }
 
     @PluginMethod

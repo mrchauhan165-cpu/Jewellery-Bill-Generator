@@ -583,12 +583,40 @@
 
   function doPrint() {
     var root = $('#printRoot');
-    root.className = 'print-root paper-' + state.preview.paper;
+    var paperKey = state.preview.paper;
+    var nativePlugin = nativeBackupPlugin();
+
+    // Android WebView does not reliably implement window.print(). Use Android's
+    // PrintManager so the printer picker / Save as PDF panel is opened natively.
+    if (nativePlugin && typeof nativePlugin.printInvoice === 'function') {
+      getInvoiceCss().then(function (css) {
+        var paper = PAPER[paperKey] || PAPER.a4;
+        var width = paperKey === 'thermal' ? '80mm' : paperKey === 'a5' ? '148mm' : paperKey === 'letter' ? '216mm' : '210mm';
+        var padding = paperKey === 'thermal' ? '4mm 3mm' : paperKey === 'a5' ? '8mm' : '12mm';
+        var pageSize = paperKey === 'thermal' ? '80mm 297mm' : paper.css;
+        var pageMargin = paperKey === 'thermal' ? '0' : paper.margin;
+        var html = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+          '<style>' + css + '\nhtml,body{margin:0;padding:0;background:#fff;font-family:Arial,sans-serif}' +
+          '.sheet{width:' + width + ';max-width:none;margin:0 auto;padding:' + padding + ';box-sizing:border-box;page-break-after:always;break-after:page}' +
+          '.sheet:last-child{page-break-after:auto;break-after:auto}@page{size:' + pageSize + ';margin:' + pageMargin + '}</style></head>' +
+          '<body class="paper-' + esc(paperKey) + '">' +
+          invoiceArticles().map(function (article) { return '<div class="sheet">' + article + '</div>'; }).join('') +
+          '</body></html>';
+        var jobName = safeFilename(state.bill.invoiceNo || 'invoice');
+        return nativePlugin.printInvoice({ html: html, jobName: jobName, paper: paperKey });
+      }).then(function () {
+        toast('Printer panel opened — select a printer or Save as PDF');
+      }).catch(function (err) {
+        toast((err && err.message) || 'Could not open the printer panel', true);
+      });
+      return;
+    }
+
+    // Browser fallback: invoke directly from the click for the browser print UI.
+    root.className = 'print-root paper-' + paperKey;
     root.innerHTML = invoiceArticles().join('');
-    setPageStyle(state.preview.paper);
+    setPageStyle(paperKey);
     document.body.classList.add('is-printing');
-    // Invoke synchronously from the tap/click so Android opens its system printer UI directly.
-    // The browser applies the print stylesheet before rendering the dialog.
     try {
       window.print();
     } catch (err) {

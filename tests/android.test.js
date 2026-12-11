@@ -78,8 +78,8 @@ test('new print and visual refresh is versioned for Android upgrade', () => {
   const gradle = read('android', 'app', 'build.gradle');
   const code = gradle.match(/versionCode\s+(\d+)/);
   assert.ok(code, 'build.gradle declares a versionCode');
-  assert.ok(Number(code[1]) >= 6, 'versionCode must increase for the print and UI update');
-  assert.match(gradle, /versionName\s+"1\.5"/);
+  assert.ok(Number(code[1]) >= 7, 'versionCode must increase for the native printer panel fix');
+  assert.match(gradle, /versionName\s+"1\.6"/);
 });
 
 test('capacitor config does not enable a second inset mechanism', () => {
@@ -180,16 +180,23 @@ test('Android WhatsApp share creates and attaches a PDF with no text payload', (
   assert.match(plugin, /application\/pdf/);
 });
 
-test('Print button opens the system print dialog immediately and is labeled Print', () => {
+test('Android Print uses PrintManager to open the system printer panel', () => {
   const html = read('index.html');
   const app = read('js', 'app.js');
+  const plugin = read('android', 'app', 'src', 'main', 'java', 'com', 'jewellerybill', 'generator', 'DriveBackupPlugin.java');
   assert.ok(html.includes('id="printBtn"'));
   assert.ok(html.includes('title="Open the printer dialog"'));
   assert.ok(html.includes('> Print</button>'));
   assert.ok(app.includes("$('#printBtn').addEventListener('click', doPrint);"));
+  assert.match(app, /nativePlugin\.printInvoice\(\{ html: html, jobName: jobName, paper: paperKey \}\)/);
+  assert.match(plugin, /PrintManager printManager = \(PrintManager\) getActivity\(\)\.getSystemService\(Context\.PRINT_SERVICE\)/);
+  assert.match(plugin, /view\.createPrintDocumentAdapter\(jobName\)/);
+  assert.match(plugin, /printManager\.print\(jobName, adapter, attributes\)/);
+  assert.match(plugin, /PrintAttributes\.MediaSize\.ISO_A4/);
+  assert.match(plugin, /PrintAttributes\.MediaSize\.ISO_A5/);
+  assert.match(plugin, /80 mm thermal/);
   const printFn = app.slice(app.indexOf('function doPrint()'), app.indexOf("window.addEventListener('afterprint'"));
-  assert.match(printFn, /window\.print\(\)/);
-  assert.doesNotMatch(printFn, /setTimeout/);
+  assert.match(printFn, /window\.print\(\)/, 'browser print fallback remains available');
 });
 
 test('number inputs hide their increment and decrement spinners', () => {
