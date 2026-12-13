@@ -141,11 +141,47 @@
 
   function newBill() {
     var s = state.settings;
+    var defaultGstType = s.taxType === 'gst_inter' ? 'gst_inter' : 'gst_intra';
+    var defaultGstRate = U.num(s.taxRate) > 0 ? U.num(s.taxRate) : 3;
     var b = C.newBill({
-      currency: s.currency, taxType: s.taxType, taxRate: s.taxRate, taxInclusive: s.taxInclusive, roundOff: s.roundOff
+      currency: s.currency, taxType: defaultGstType, taxRate: defaultGstRate, taxInclusive: s.taxInclusive, roundOff: s.roundOff
     });
     b.items = [defaultItem()];
     return b;
+  }
+
+  function defaultGstType() {
+    return state.settings.taxType === 'gst_inter' ? 'gst_inter' : 'gst_intra';
+  }
+
+  function defaultGstRate() {
+    return U.num(state.settings.taxRate) > 0 ? U.num(state.settings.taxRate) : 3;
+  }
+
+  function normalizeTaxForDocumentType(docType) {
+    if (docType === 'estimate') {
+      state.bill.tax.type = 'none';
+      state.bill.tax.rate = 0;
+      state.bill.tax.inclusive = false;
+    } else if (state.bill.tax.type === 'none' || state.bill.tax.type === 'vat' || state.bill.tax.type === 'sales_tax') {
+      state.bill.tax.type = defaultGstType();
+      state.bill.tax.rate = defaultGstRate();
+      state.bill.tax.inclusive = !!state.settings.taxInclusive;
+    } else if (!(U.num(state.bill.tax.rate) > 0)) {
+      state.bill.tax.rate = defaultGstRate();
+    }
+    updateTaxControls();
+  }
+
+  function updateTaxControls() {
+    if (!state.bill || !state.bill.tax) return;
+    var estimate = state.bill.docType === 'estimate';
+    $('#f-taxType').value = state.bill.tax.type;
+    $('#f-taxRate').value = state.bill.tax.rate;
+    $('#f-taxType').disabled = estimate;
+    $('#f-taxRate').disabled = estimate;
+    $('#f-taxInclusive').checked = !!state.bill.tax.inclusive;
+    $('#f-taxInclusive').disabled = estimate;
   }
 
   function defaultItem(over) {
@@ -163,6 +199,7 @@
 
   function loadBill(bill, savedJson) {
     state.bill = bill;
+    normalizeTaxForDocumentType(bill.docType === 'estimate' ? 'estimate' : 'invoice');
     state.lastSavedJson = savedJson != null ? savedJson : '';
     $('#f-invoiceNo').value = bill.invoiceNo || '';
     $('#f-date').value = bill.date || U.todayISO();
@@ -176,6 +213,7 @@
     $('#f-taxRate').value = bill.tax.rate;
     $('#f-taxInclusive').checked = !!bill.tax.inclusive;
     $('#f-roundOff').checked = !!bill.roundOff;
+    updateTaxControls();
     $('#f-notes').value = bill.notes || '';
     $('#oldCard').classList.toggle('is-open', (bill.oldItems || []).length > 0);
     updateInvoicePlaceholder();
@@ -718,6 +756,91 @@
   /* History                                                             */
   /* ================================================================== */
 
+  function gstReportDate(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+    return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
+  }
+
+  function isoDateUTC(date) {
+    return date.getUTCFullYear() + '-' + String(date.getUTCMonth() + 1).padStart(2, '0') + '-' + String(date.getUTCDate()).padStart(2, '0');
+  }
+
+  function nextQuarterPeriod(previousFilingDate) {
+    var filing = gstReportDate(previousFilingDate);
+    if (!filing) return null;
+    var start = new Date(filing.getTime());
+    start.setUTCDate(start.getUTCDate() + 1);
+    var end = new Date(start.getTime());
+    var day = end.getUTCDate();
+    end.setUTCDate(1);
+    end.setUTCMonth(end.getUTCMonth() + 3);
+    end.setUTCDate(Math.min(day, new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 1, 0)).getUTCDate()));
+    end.setUTCDate(end.getUTCDate() - 1);
+    return { from: isoDateUTC(start), to: isoDateUTC(end) };
+  }
+
+  function updateGstPeriodFields() {
+    var filingMode = $('#gstPeriodMode').value === 'filing';
+    $('#gstRangeFields').hidden = filingMode;
+    $('#gstFilingFields').hidden = !filingMode;
+    var period = nextQuarterPeriod($('#gstPreviousFilingDate').value);
+    $('#gstCalculatedPeriod').textContent = period
+      ? 'Next period: ' + U.formatDate(period.from) + ' to ' + U.formatDate(period.to)
+      : 'Choose the previous filing date to calculate the next three-month period.';
+  }
+
+  function gstReportHtml(bills, from, to) {
+    var totals = {};
+    var rows = bills.map(function (x) {
+      var b = x.bill, r = x.result, c = b.customer || {};
+      var cur = b.currency || state.settings.currency || 'INR';
+      if (!totals[cur]) totals[cur] = { taxable: 0, tax: 0, sales: 0 };
+      totals[cur].taxable += r.taxable;
+      totals[cur].tax += r.tax;
+      totals[cur].sales += r.netPayable;
+      var taxLabel = (r.taxSplit || []).map(function (part) { return part.label; }).join(' + ') || (b.tax.type === 'gst_inter' ? 'IGST' : 'CGST + SGST');
+      return '<tr><td>' + esc(b.invoiceNo || '—') + '</td><td>' + esc(U.formatDate(b.date)) + '</td><td>' + esc(c.name || 'Walk-in') + '</td>' +
+        '<td>' + esc(c.gstin || '—') + '</td><td class="num">' + U.formatMoney(r.taxable, b.currency) + '</td><td class="num">' +
+        esc(taxLabel) + '</td><td class="num">' + U.formatMoney(r.tax, b.currency) + '</td><td class="num">' + U.formatMoney(r.netPayable, b.currency) + '</td></tr>';
+    }).join('');
+    return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>GST Sales Register</title><style>' +
+      '@page{size:A4 landscape;margin:12mm}*{box-sizing:border-box}body{font:12px Arial,sans-serif;color:#1d2633;margin:0}h1{font-size:22px;margin:0 0 5px}p{margin:3px 0;color:#596574}.meta{display:flex;justify-content:space-between;margin:18px 0 12px}.badge{font-size:10px;font-weight:bold;color:#17634e;border:1px solid #91c7b4;border-radius:20px;padding:5px 9px}table{border-collapse:collapse;width:100%;font-size:10px}th{background:#f0f4f2;text-align:left;color:#374740}td,th{border:1px solid #dce3df;padding:7px 6px}.num{text-align:right;white-space:nowrap}.totals{margin:14px 0 0 auto;width:330px}.totals div{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #e1e6e3}.foot{margin-top:22px;font-size:9px;color:#737d77}@media print{tr{break-inside:avoid}}</style></head><body>' +
+      '<h1>GST Sales Register</h1><p>Tax Invoice summary for GST filing · Estimates and non-GST bills excluded</p><div class="meta"><span>Period: <b>' + esc(U.formatDate(from)) + ' – ' + esc(U.formatDate(to)) + '</b><br>Invoices included: <b>' + bills.length + '</b></span><span class="badge">GST TAX INVOICES ONLY</span></div>' +
+      (bills.length ? '<table><thead><tr><th>Invoice no.</th><th>Date</th><th>Customer</th><th>Customer GSTIN</th><th class="num">Taxable value</th><th class="num">GST type / rate</th><th class="num">GST amount</th><th class="num">Invoice total</th></tr></thead><tbody>' + rows + '</tbody></table>' : '<p>No GST Tax Invoices were found for the selected period.</p>') +
+      '<div class="totals">' + Object.keys(totals).map(function (cur) { var t = totals[cur]; return '<div><b>' + esc(cur) + '</b><span></span></div><div><span>Total taxable value</span><b>' + U.formatMoney(t.taxable, cur) + '</b></div><div><span>Total GST</span><b>' + U.formatMoney(t.tax, cur) + '</b></div><div><span>Total invoice value</span><b>' + U.formatMoney(t.sales, cur) + '</b></div>'; }).join('') + '</div><p class="foot">Generated from GoldenBill saved bills. Review and reconcile this register before filing.</p></body></html>';
+  }
+
+  function generateGstReport() {
+    var from, to;
+    if ($('#gstPeriodMode').value === 'filing') {
+      var period = nextQuarterPeriod($('#gstPreviousFilingDate').value);
+      if (!period) { toast('Enter a valid previous filing date', true); return; }
+      from = period.from; to = period.to;
+    } else {
+      from = $('#gstFromDate').value; to = $('#gstToDate').value;
+      if (!gstReportDate(from) || !gstReportDate(to) || from > to) { toast('Choose a valid start and end date', true); return; }
+    }
+    var bills = S.getBills().map(function (bill) { return { bill: bill, result: C.computeBill(bill) }; }).filter(function (x) {
+      var b = x.bill;
+      return b.docType !== 'estimate' && b.date >= from && b.date <= to &&
+        (b.tax.type === 'gst_intra' || b.tax.type === 'gst_inter') && x.result.tax > 0.005;
+    }).sort(function (a, b) { return String(a.bill.date).localeCompare(String(b.bill.date)) || String(a.bill.invoiceNo).localeCompare(String(b.bill.invoiceNo)); });
+    $('#gstReportStatus').textContent = bills.length + (bills.length === 1 ? ' invoice' : ' invoices') + ' · ' + U.formatDate(from) + ' – ' + U.formatDate(to);
+    var html = gstReportHtml(bills, from, to);
+    var plugin = nativeBackupPlugin();
+    if (plugin && typeof plugin.printInvoice === 'function') {
+      plugin.printInvoice({ html: html, jobName: 'GST-sales-register-' + from + '-to-' + to, paper: 'a4' }).then(function () {
+        toast('GST register ready — choose Save as PDF in the printer panel');
+      }).catch(function (err) { toast((err && err.message) || 'Could not open the GST PDF printer', true); });
+      return;
+    }
+    var reportWindow = window.open('', '_blank');
+    if (!reportWindow) { toast('Allow pop-ups to generate the GST PDF', true); return; }
+    reportWindow.document.open(); reportWindow.document.write(html); reportWindow.document.close();
+    setTimeout(function () { reportWindow.focus(); reportWindow.print(); }, 350);
+    toast('GST register opened — choose Save as PDF in the print dialog');
+  }
+
   function renderHistory() {
     var q = $('#histSearch').value.trim().toLowerCase();
     var f = $('#histFilter').value;
@@ -751,6 +874,41 @@
       '<div class="stat"><b>' + U.formatMoney(stats.sales, cur) + '</b><span>Total billed</span></div>' +
       '<div class="stat"><b>' + U.formatMoney(stats.month, cur) + '</b><span>This month</span></div>' +
       '<div class="stat"><b style="color:' + (stats.due > 0 ? 'var(--red)' : 'inherit') + '">' + U.formatMoney(stats.due, cur) + '</b><span>Outstanding</span></div>';
+
+    var today = U.todayISO();
+    var year = today.slice(0, 4), monthKey = today.slice(0, 7);
+    var periods = [
+      { label: 'Today', matches: function (date) { return date === today; } },
+      { label: 'This month', matches: function (date) { return date.slice(0, 7) === monthKey; } },
+      { label: 'This year', matches: function (date) { return date.slice(0, 4) === year; } }
+    ];
+    var periodValues = periods.map(function (period) {
+      var amounts = {};
+      all.forEach(function (x) {
+        var b = x.bill, date = String(b.date || '').slice(0, 10);
+        if (!period.matches(date)) return;
+        var currency = b.currency || state.settings.currency || 'INR';
+        if (!amounts[currency]) amounts[currency] = { gst: 0, noGst: 0, total: 0 };
+        var hasGst = b.docType !== 'estimate' && b.tax &&
+          (b.tax.type === 'gst_intra' || b.tax.type === 'gst_inter') && x.r.tax > 0.005;
+        var value = U.num(x.r.netPayable);
+        amounts[currency][hasGst ? 'gst' : 'noGst'] += value;
+        amounts[currency].total += value;
+      });
+      return { label: period.label, amounts: amounts };
+    });
+    var formatSalesByCurrency = function (amounts, key) {
+      var currencies = Object.keys(amounts).sort();
+      if (!currencies.length) return '<span class="muted">—</span>';
+      return currencies.map(function (currency) {
+        return '<span class="sales-amount"><small>' + esc(currency) + '</small>' + U.formatMoney(amounts[currency][key], currency) + '</span>';
+      }).join('');
+    };
+    $('#salesSummaryBody').innerHTML = periodValues.map(function (row) {
+      return '<tr><th scope="row">' + row.label + '</th><td class="r">' + formatSalesByCurrency(row.amounts, 'gst') +
+        '</td><td class="r">' + formatSalesByCurrency(row.amounts, 'noGst') + '</td><td class="r sales-total-cell">' +
+        formatSalesByCurrency(row.amounts, 'total') + '</td></tr>';
+    }).join('');
 
     var tbody = $('#histTable tbody');
     tbody.innerHTML = rows.map(function (x) {
@@ -1169,6 +1327,7 @@
     $$('.seg-btn[data-doctype]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         state.bill.docType = btn.dataset.doctype;
+        normalizeTaxForDocumentType(state.bill.docType);
         $$('.seg-btn[data-doctype]').forEach(function (b) { b.classList.toggle('is-active', b === btn); });
         updateInvoicePlaceholder();
         recalc();
@@ -1265,7 +1424,7 @@
     // Discount / tax
     $('#f-discountValue').addEventListener('input', function () { state.bill.discountValue = U.num(this.value); recalc(); });
     $('#f-discountType').addEventListener('input', function () { state.bill.discountType = this.value; recalc(); });
-    $('#f-taxType').addEventListener('input', function () { state.bill.tax.type = this.value; recalc(); });
+    $('#f-taxType').addEventListener('input', function () { state.bill.tax.type = this.value; normalizeTaxForDocumentType(state.bill.docType); recalc(); });
     $('#f-taxRate').addEventListener('input', function () { state.bill.tax.rate = U.num(this.value); recalc(); });
     $('#f-taxInclusive').addEventListener('change', function () { state.bill.tax.inclusive = this.checked; recalc(); });
     $('#f-roundOff').addEventListener('change', function () { state.bill.roundOff = this.checked; recalc(); });
@@ -1322,6 +1481,9 @@
     $('#histFilter').addEventListener('change', renderHistory);
     $('#histTable').addEventListener('click', onHistoryClick);
     $('#exportCsvBtn').addEventListener('click', exportCsv);
+    $('#gstPeriodMode').addEventListener('change', updateGstPeriodFields);
+    $('#gstPreviousFilingDate').addEventListener('input', updateGstPeriodFields);
+    $('#generateGstReportBtn').addEventListener('click', generateGstReport);
 
     // Rates
     $('#saveRatesBtn').addEventListener('click', saveRates);

@@ -251,8 +251,38 @@ select { appearance: none; -webkit-appearance: none; padding-right: 26px; backgr
 /* ---------- history ---------- */
 .history-tools { display: flex; gap: 10px; margin-bottom: 14px; }
 .history-tools .input { flex: 1; }
+.gst-report-card { margin: 0 0 16px; border: 1px solid var(--line); box-shadow: none; overflow: hidden; }
+.gst-report-summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 16px; cursor: pointer; list-style: none; }
+.gst-report-summary::-webkit-details-marker { display: none; }
+.gst-report-summary > span:first-child { display: grid; gap: 3px; }
+.gst-report-summary small { color: var(--muted); font-size: 12px; }
+.gst-report-summary-action { color: var(--green); font-size: 13px; font-weight: 700; white-space: nowrap; }
+.gst-report-card[open] .gst-report-summary { border-bottom: 1px solid var(--line); }
+.gst-report-body { padding: 14px 16px 16px; }
+.gst-report-body > p { margin: 0 0 14px; }
+.gst-period-fields { align-items: end; }
+.gst-date-pair { display: flex; gap: 10px; }
+.gst-date-pair .field, .gst-filing-fields .field { flex: 1; min-width: 0; }
+.gst-filing-fields { display: flex; align-items: end; gap: 14px; }
+.gst-filing-fields[hidden], #gstRangeFields[hidden] { display: none; }
+.gst-period-hint { flex: 1; padding: 10px 12px; border-radius: 8px; background: var(--surface-2, #f4f6f5); color: var(--muted); font-size: 12px; }
+.gst-report-action { display: grid; gap: 7px; justify-items: start; }
+.gst-report-action .small { min-height: 14px; }
 .history-tools select.input { width: 160px; flex: none; }
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+.sales-summary { margin: 20px 0 24px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
+.sales-summary-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; margin-bottom: 12px; }
+.sales-summary-heading h3 { margin: 0 0 3px; font-size: 16px; }
+.sales-summary-heading p { margin: 0; }
+.sales-summary-period { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.sales-summary-table-wrap { overflow-x: auto; }
+.sales-summary-table { min-width: 640px; margin: 0; }
+.sales-summary-table th, .sales-summary-table td { vertical-align: middle; }
+.sales-summary-table thead th { background: var(--surface-2); }
+.sales-summary-table tbody th { font-weight: 700; }
+.sales-summary-table .sales-total-cell { font-weight: 800; color: var(--green); }
+.sales-amount { display: block; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sales-amount small { margin-right: 5px; color: var(--muted); font-size: 10px; }
 .stat { background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; }
 .stat b { display: block; font-size: 17px; font-variant-numeric: tabular-nums; }
 .stat span { font-size: 12px; color: var(--muted); }
@@ -346,11 +376,20 @@ body:not(.view-editor) .mobile-bar { display: none !important; }
   .sheet { transform-origin: top left; }
   .input-sm { width: 100%; }
 }
+@media (max-width: 600px) {
+  .gst-period-fields { grid-template-columns: 1fr; }
+}
 @media (max-width: 520px) {
   .grid-4, .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gst-period-fields { grid-template-columns: 1fr; }
+  .gst-date-pair, .gst-filing-fields { flex-wrap: wrap; }
+  .gst-date-pair .field, .gst-filing-fields .field { flex-basis: calc(50% - 5px); }
   .span-2 { grid-column: span 2; }
   .item-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .stats, .rates-grid { grid-template-columns: 1fr; }
+  .sales-summary { padding: 12px; }
+  .sales-summary-heading { flex-direction: column; }
+  .sales-summary-period { white-space: normal; }
   .card { padding: 14px; }
   .summary-row.is-grand { font-size: 17px; }
 }

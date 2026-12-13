@@ -42,9 +42,9 @@ jobs:
             echo "Stable update-signing key configured." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Stable signing secrets are not configured. The build can compile, but no installable APK artifact will be published because an ephemeral debug key cannot safely update an existing installation."
-            echo "### APK not published: signing setup required" >> "$GITHUB_STEP_SUMMARY"
-            echo "Configure GOLDENBILL_SIGNING_KEYSTORE_BASE64 and GOLDENBILL_SIGNING_KEYSTORE_PASSWORD in repository Actions secrets to publish an update-compatible APK." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::Stable signing secrets are not configured. A fresh-install-only debug APK will be uploaded; back up app data and uninstall an existing GoldenBill installation before installing it."
+            echo "### Fresh-install APK only" >> "$GITHUB_STEP_SUMMARY"
+            echo "This APK uses an ephemeral debug signing key and cannot update an existing installation. Back up bills and uninstall the old app before installing it. Configure GOLDENBILL_SIGNING_KEYSTORE_BASE64 and GOLDENBILL_SIGNING_KEYSTORE_PASSWORD in repository Actions secrets for an update-compatible APK." >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Build debug APK
         working-directory: android
@@ -71,11 +71,19 @@ jobs:
           path: gradle-apk-build.log
           if-no-files-found: ignore
           retention-days: 7
-      - name: Upload installable APK
+      - name: Upload update-compatible APK
         if: steps.signing.outputs.enabled == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: jewellery-bill-debug-apk
+          name: goldenbill-update-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload fresh-install APK
+        if: steps.signing.outputs.enabled != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: goldenbill-fresh-install-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30

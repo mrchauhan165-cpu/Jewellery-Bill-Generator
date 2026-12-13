@@ -237,7 +237,48 @@
           </select>
           <button class="btn btn-ghost" id="exportCsvBtn">Export CSV</button>
         </div>
+        <details class="card gst-report-card" id="gstReportCard">
+          <summary class="gst-report-summary">
+            <span><b>GST return PDF</b><small>GST-taxed invoices only · estimates excluded</small></span>
+            <span class="gst-report-summary-action">Choose period <span aria-hidden="true">⌄</span></span>
+          </summary>
+          <div class="gst-report-body">
+            <p class="muted small">Create one printable sales register PDF with invoice details and GST totals. Verify the figures with your accountant before filing.</p>
+            <div class="grid-4 gst-period-fields">
+              <label class="field"><span>Period selection</span>
+                <select id="gstPeriodMode">
+                  <option value="range">Choose date range</option>
+                  <option value="filing">Previous filing date + 3 months</option>
+                </select>
+              </label>
+              <div id="gstRangeFields" class="gst-date-pair">
+                <label class="field"><span>From</span><input id="gstFromDate" type="date"></label>
+                <label class="field"><span>To</span><input id="gstToDate" type="date"></label>
+              </div>
+              <div id="gstFilingFields" class="gst-filing-fields" hidden>
+                <label class="field"><span>Previous filing date</span><input id="gstPreviousFilingDate" type="date"></label>
+                <div id="gstCalculatedPeriod" class="gst-period-hint" aria-live="polite">Choose the previous filing date to calculate the next three-month period.</div>
+              </div>
+              <div class="gst-report-action">
+                <button class="btn btn-primary" id="generateGstReportBtn" type="button">Generate GST PDF</button>
+                <span class="muted small" id="gstReportStatus" aria-live="polite"></span>
+              </div>
+            </div>
+          </div>
+        </details>
         <div class="stats" id="histStats"></div>
+        <section class="sales-summary" id="salesSummary" aria-labelledby="salesSummaryTitle">
+          <div class="sales-summary-heading">
+            <div><h3 id="salesSummaryTitle">Sales overview</h3><p class="muted small">Saved bill values · estimates are shown as non-GST amounts</p></div>
+            <span class="sales-summary-period">Today · month-to-date · year-to-date</span>
+          </div>
+          <div class="table-wrap sales-summary-table-wrap">
+            <table class="table sales-summary-table">
+              <thead><tr><th>Period</th><th class="r">GST Tax Invoices</th><th class="r">No GST / Estimates</th><th class="r">Total value</th></tr></thead>
+              <tbody id="salesSummaryBody"></tbody>
+            </table>
+          </div>
+        </section>
         <div class="table-wrap">
           <table class="table" id="histTable">
             <thead><tr><th>Invoice</th><th>Date</th><th>Customer</th><th class="r">Net wt (g)</th><th class="r">Amount</th><th class="r">Balance</th><th></th></tr></thead>
