@@ -262,6 +262,39 @@ test('sales overview totals GST invoices and non-GST estimates for today, month,
   assert.deepEqual(errors, []);
 });
 
+test('GST filing PDF uses a formal portrait invoice-style register layout', { skip }, async () => {
+  const { window, document, errors } = await boot();
+  const today = window.JBUtils.todayISO();
+  const bill = window.JBCalc.newBill({ currency: 'INR', taxType: 'gst_intra', taxRate: 3 });
+  bill.invoiceNo = 'INV-GST-1';
+  bill.date = today;
+  bill.customer.name = 'Asha Sharma';
+  bill.customer.gstin = '06ABCDE1234F1Z5';
+  bill.items[0].description = 'Gold bangle';
+  bill.items[0].grossWeight = 2;
+  bill.items[0].rate = 10000;
+  window.JBStore.saveBill(bill);
+
+  let reportHtml = '';
+  window.open = () => ({
+    document: { open() {}, write(html) { reportHtml = html; }, close() {} },
+    focus() {}, print() {}
+  });
+  document.querySelector('.nav-btn[data-view=history]').click();
+  document.querySelector('#gstFromDate').value = today;
+  document.querySelector('#gstToDate').value = today;
+  document.querySelector('#generateGstReportBtn').click();
+  assert.ok(reportHtml.includes('@page{size:A4 portrait'));
+  assert.match(reportHtml, /GST SALES REGISTER/);
+  assert.match(reportHtml, /GST TAX INVOICE SUMMARY/);
+  assert.match(reportHtml, /Invoice \/ date/);
+  assert.match(reportHtml, /Party \/ GSTIN/);
+  assert.ok(reportHtml.includes('CGST @ 1.5%'));
+  assert.match(reportHtml, /Grand total/);
+  assert.match(reportHtml, /Asha Sharma/);
+  assert.deepEqual(errors, []);
+});
+
 test('GST filing shortcut computes the three months after the previous filing date', { skip }, async () => {
   const { window, document, errors } = await boot();
   const $ = (s) => document.querySelector(s);
