@@ -191,7 +191,7 @@ test('full bill flow: items, old gold, payment, save, preview, print', { skip },
   });
 });
 
-test('estimate numbering is separate and inclusive-tax toggles work', { skip }, async () => {
+test('estimate numbering is separate and estimates keep tax disabled', { skip }, async () => {
   const { window, document, errors } = await boot();
   const $ = (s) => document.querySelector(s);
   $('.seg-btn[data-doctype=estimate]').click();
@@ -201,11 +201,123 @@ test('estimate numbering is separate and inclusive-tax toggles work', { skip }, 
   type(window, row.querySelector('[data-k=grossWeight]'), '10');
   type(window, row.querySelector('[data-k=rate]'), '5150');
   $('#f-taxInclusive').click();
-  assert.match($('#summary').textContent, /Taxable value\u20B950,000\.00/);
+  assert.equal($('#f-taxInclusive').checked, false);
+  assert.match($('#summary').textContent, /Net payable₹51,500\.00/);
   $('#saveBtn').click();
   assert.equal($('#f-invoiceNo').value, 'EST-0001');
   $('#previewBtn').click();
   assert.match($('#previewStage .inv-doc-type').textContent, /ESTIMATE/);
+  assert.deepEqual(errors, []);
+});
+
+test('Tax Invoice keeps GST enabled and Estimate disables tax', { skip }, async () => {
+  const { window, document, errors } = await boot();
+  const $ = (s) => document.querySelector(s);
+  const row = $('#items .item');
+  type(window, row.querySelector('[data-k=description]'), 'Gold ring');
+  type(window, row.querySelector('[data-k=grossWeight]'), '1');
+  type(window, row.querySelector('[data-k=rate]'), '10000');
+  assert.equal($('#f-taxType').value, 'gst_intra');
+  assert.equal($('#f-taxRate').value, '3');
+  $('[data-doctype=estimate]').click();
+  assert.equal($('#f-taxType').value, 'none');
+  assert.equal($('#f-taxRate').value, '0');
+  assert.equal($('#f-taxType').disabled, true);
+  assert.equal($('#f-taxRate').disabled, true);
+  assert.doesNotMatch($('#summary').textContent, /GST @|CGST @|SGST @/);
+  $('[data-doctype=invoice]').click();
+  assert.equal($('#f-taxType').value, 'gst_intra');
+  assert.equal(Number($('#f-taxRate').value), 3);
+  assert.equal($('#f-taxType').disabled, false);
+  assert.deepEqual(errors, []);
+});
+
+test('sales overview totals GST invoices and non-GST estimates for today, month, and year', { skip }, async () => {
+  const { window, document, errors } = await boot();
+  const gstBill = window.JBCalc.newBill({ currency: 'INR', taxType: 'gst_intra', taxRate: 3 });
+  gstBill.invoiceNo = 'GST-TODAY';
+  gstBill.date = window.JBUtils.todayISO();
+  gstBill.items[0].description = 'GST ring';
+  gstBill.items[0].grossWeight = 1;
+  gstBill.items[0].rate = 10000;
+  window.JBStore.saveBill(gstBill);
+
+  const estimate = window.JBCalc.newBill({ currency: 'INR', taxType: 'none', taxRate: 0 });
+  estimate.docType = 'estimate';
+  estimate.invoiceNo = 'EST-TODAY';
+  estimate.date = window.JBUtils.todayISO();
+  estimate.items[0].description = 'Estimate ring';
+  estimate.items[0].grossWeight = 1;
+  estimate.items[0].rate = 5000;
+  window.JBStore.saveBill(estimate);
+
+  document.querySelector('.nav-btn[data-view=history]').click();
+  const rows = [...document.querySelectorAll('#salesSummaryBody tr')];
+  assert.equal(rows.length, 3);
+  for (const row of rows) {
+    assert.match(row.cells[1].textContent, /₹10,300/);
+    assert.match(row.cells[2].textContent, /₹5,000/);
+    assert.match(row.cells[3].textContent, /₹15,300/);
+  }
+  assert.deepEqual(errors, []);
+});
+
+test('GST filing PDF uses a formal portrait invoice-style register layout', { skip }, async () => {
+  const { window, document, errors } = await boot();
+  const today = window.JBUtils.todayISO();
+  const bill = window.JBCalc.newBill({ currency: 'INR', taxType: 'gst_intra', taxRate: 3 });
+  bill.invoiceNo = 'INV-GST-1';
+  bill.date = today;
+  bill.customer.name = 'Asha Sharma';
+  bill.customer.gstin = '06ABCDE1234F1Z5';
+  bill.items[0].description = 'Gold bangle';
+  bill.items[0].grossWeight = 2;
+  bill.items[0].rate = 10000;
+  const silverItem = window.JBCalc.newItem({
+    description: 'Silver chain', category: 'Silver', purity: '925 Silver', hsn: '7113',
+    qty: 1, grossWeight: 3, lessWeight: 1, rate: 2500
+  });
+  bill.items.push(silverItem);
+  window.JBStore.saveBill(bill);
+
+  let reportHtml = '';
+  window.open = () => ({
+    document: { open() {}, write(html) { reportHtml = html; }, close() {} },
+    focus() {}, print() {}
+  });
+  document.querySelector('.nav-btn[data-view=history]').click();
+  document.querySelector('#gstFromDate').value = today;
+  document.querySelector('#gstToDate').value = today;
+  document.querySelector('#generateGstReportBtn').click();
+  assert.ok(reportHtml.includes('@page{size:A4 portrait'));
+  assert.match(reportHtml, /GST SALES REGISTER/);
+  assert.match(reportHtml, /GST TAX INVOICE DETAIL/);
+  assert.match(reportHtml, /Invoice date/);
+  assert.match(reportHtml, /Customer \/ party/);
+  assert.match(reportHtml, /Particulars \/ jewellery/);
+  assert.match(reportHtml, /HSN/);
+  assert.ok(reportHtml.includes('Gross 2.000 g'));
+  assert.ok(reportHtml.includes('Net 2.000 g'));
+  assert.ok(reportHtml.includes('CGST @ 1.5%'));
+  assert.match(reportHtml, /Period jewellery &amp; metal summary/);
+  assert.ok(reportHtml.includes('<td><b>Gold</b></td>'));
+  assert.ok(reportHtml.includes('<td><b>Silver</b></td>'));
+  assert.match(reportHtml, /Silver chain/);
+  assert.match(reportHtml, /grand total/i);
+  assert.match(reportHtml, /Asha Sharma/);
+  assert.deepEqual(errors, []);
+});
+
+test('GST filing shortcut computes the three months after the previous filing date', { skip }, async () => {
+  const { window, document, errors } = await boot();
+  const $ = (s) => document.querySelector(s);
+  document.querySelector('.nav-btn[data-view=history]').click();
+  $('#gstPeriodMode').value = 'filing';
+  $('#gstPeriodMode').dispatchEvent(new window.Event('change', { bubbles: true }));
+  type(window, $('#gstPreviousFilingDate'), '2026-01-31');
+  assert.equal($('#gstRangeFields').hidden, true);
+  assert.equal($('#gstFilingFields').hidden, false);
+  assert.match($('#gstCalculatedPeriod').textContent, /01 Feb 2026 to 30 Apr 2026/);
   assert.deepEqual(errors, []);
 });
 

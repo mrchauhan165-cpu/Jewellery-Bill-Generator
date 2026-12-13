@@ -141,11 +141,47 @@
 
   function newBill() {
     var s = state.settings;
+    var defaultGstType = s.taxType === 'gst_inter' ? 'gst_inter' : 'gst_intra';
+    var defaultGstRate = U.num(s.taxRate) > 0 ? U.num(s.taxRate) : 3;
     var b = C.newBill({
-      currency: s.currency, taxType: s.taxType, taxRate: s.taxRate, taxInclusive: s.taxInclusive, roundOff: s.roundOff
+      currency: s.currency, taxType: defaultGstType, taxRate: defaultGstRate, taxInclusive: s.taxInclusive, roundOff: s.roundOff
     });
     b.items = [defaultItem()];
     return b;
+  }
+
+  function defaultGstType() {
+    return state.settings.taxType === 'gst_inter' ? 'gst_inter' : 'gst_intra';
+  }
+
+  function defaultGstRate() {
+    return U.num(state.settings.taxRate) > 0 ? U.num(state.settings.taxRate) : 3;
+  }
+
+  function normalizeTaxForDocumentType(docType) {
+    if (docType === 'estimate') {
+      state.bill.tax.type = 'none';
+      state.bill.tax.rate = 0;
+      state.bill.tax.inclusive = false;
+    } else if (state.bill.tax.type === 'none' || state.bill.tax.type === 'vat' || state.bill.tax.type === 'sales_tax') {
+      state.bill.tax.type = defaultGstType();
+      state.bill.tax.rate = defaultGstRate();
+      state.bill.tax.inclusive = !!state.settings.taxInclusive;
+    } else if (!(U.num(state.bill.tax.rate) > 0)) {
+      state.bill.tax.rate = defaultGstRate();
+    }
+    updateTaxControls();
+  }
+
+  function updateTaxControls() {
+    if (!state.bill || !state.bill.tax) return;
+    var estimate = state.bill.docType === 'estimate';
+    $('#f-taxType').value = state.bill.tax.type;
+    $('#f-taxRate').value = state.bill.tax.rate;
+    $('#f-taxType').disabled = estimate;
+    $('#f-taxRate').disabled = estimate;
+    $('#f-taxInclusive').checked = !!state.bill.tax.inclusive;
+    $('#f-taxInclusive').disabled = estimate;
   }
 
   function defaultItem(over) {
@@ -163,6 +199,7 @@
 
   function loadBill(bill, savedJson) {
     state.bill = bill;
+    normalizeTaxForDocumentType(bill.docType === 'estimate' ? 'estimate' : 'invoice');
     state.lastSavedJson = savedJson != null ? savedJson : '';
     $('#f-invoiceNo').value = bill.invoiceNo || '';
     $('#f-date').value = bill.date || U.todayISO();
@@ -176,6 +213,7 @@
     $('#f-taxRate').value = bill.tax.rate;
     $('#f-taxInclusive').checked = !!bill.tax.inclusive;
     $('#f-roundOff').checked = !!bill.roundOff;
+    updateTaxControls();
     $('#f-notes').value = bill.notes || '';
     $('#oldCard').classList.toggle('is-open', (bill.oldItems || []).length > 0);
     updateInvoicePlaceholder();
@@ -718,6 +756,181 @@
   /* History                                                             */
   /* ================================================================== */
 
+  function gstReportDate(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+    return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
+  }
+
+  function isoDateUTC(date) {
+    return date.getUTCFullYear() + '-' + String(date.getUTCMonth() + 1).padStart(2, '0') + '-' + String(date.getUTCDate()).padStart(2, '0');
+  }
+
+  function nextQuarterPeriod(previousFilingDate) {
+    var filing = gstReportDate(previousFilingDate);
+    if (!filing) return null;
+    var start = new Date(filing.getTime());
+    start.setUTCDate(start.getUTCDate() + 1);
+    var end = new Date(start.getTime());
+    var day = end.getUTCDate();
+    end.setUTCDate(1);
+    end.setUTCMonth(end.getUTCMonth() + 3);
+    end.setUTCDate(Math.min(day, new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 1, 0)).getUTCDate()));
+    end.setUTCDate(end.getUTCDate() - 1);
+    return { from: isoDateUTC(start), to: isoDateUTC(end) };
+  }
+
+  function updateGstPeriodFields() {
+    var filingMode = $('#gstPeriodMode').value === 'filing';
+    $('#gstRangeFields').hidden = filingMode;
+    $('#gstFilingFields').hidden = !filingMode;
+    var period = nextQuarterPeriod($('#gstPreviousFilingDate').value);
+    $('#gstCalculatedPeriod').textContent = period
+      ? 'Next period: ' + U.formatDate(period.from) + ' to ' + U.formatDate(period.to)
+      : 'Choose the previous filing date to calculate the next three-month period.';
+  }
+
+  function gstReportHtml(bills, from, to) {
+    var groups = {}, metalTotals = {};
+    var formatItemTax = function (line, bill, cur) {
+      var tax = U.num(line.tax);
+      if (tax <= 0.005) return '<span class="muted">—</span>';
+      var rate = U.num(line.taxRate);
+      if (bill.tax.type === 'gst_intra') {
+        return '<div class="tax-line"><span>CGST @ ' + U.formatPct(rate / 2) + '</span><b>' + U.formatMoney(tax / 2, cur) + '</b></div>' +
+          '<div class="tax-line"><span>SGST @ ' + U.formatPct(rate / 2) + '</span><b>' + U.formatMoney(tax / 2, cur) + '</b></div>';
+      }
+      return '<div class="tax-line"><span>IGST @ ' + U.formatPct(rate) + '</span><b>' + U.formatMoney(tax, cur) + '</b></div>';
+    };
+
+    var invoiceSections = bills.map(function (x) {
+      var b = x.bill, r = x.result, customer = b.customer || {};
+      var cur = b.currency || state.settings.currency || 'INR';
+      var group = groups[cur] || (groups[cur] = { taxable: 0, tax: 0, invoiceTotal: 0, components: {}, count: 0 });
+      group.taxable += U.num(r.taxable);
+      group.tax += U.num(r.tax);
+      group.invoiceTotal += U.num(r.grandTotal);
+      group.count++;
+      (r.taxSplit || []).forEach(function (part) {
+        group.components[part.label] = (group.components[part.label] || 0) + U.num(part.amount);
+      });
+      (r.metals || []).forEach(function (metal) {
+        var key = metal.category || 'Other';
+        if (!metalTotals[key]) metalTotals[key] = { pieces: 0, gross: 0, net: 0, fine: 0 };
+        metalTotals[key].pieces += U.num(metal.pieces);
+        metalTotals[key].gross += U.num(metal.gross);
+        metalTotals[key].net += U.num(metal.net);
+        metalTotals[key].fine += U.num(metal.fine);
+      });
+
+      var itemRows = (b.items || []).map(function (item, index) {
+        var line = (r.lines || [])[index] || {};
+        var qty = U.num(line.qty) || U.num(item.qty) || 1;
+        var qtyLabel = Number.isInteger(qty) ? String(qty) : U.formatWeight(qty);
+        var description = item.description || item.category || 'Jewellery item';
+        var metal = [item.category, item.purity].filter(Boolean).join(' · ');
+        return '<tr><td class="particular"><b>' + esc(description) + '</b><small>' + esc(metal || 'Jewellery') + '</small></td>' +
+          '<td>' + esc(item.hsn || '—') + '</td><td class="num">' + esc(qtyLabel) + '</td>' +
+          '<td class="weight"><span>Gross ' + U.formatWeight(line.grossWeight) + ' g</span><span>Net ' + U.formatWeight(line.netWeight) + ' g</span></td>' +
+          '<td class="num">' + U.formatMoney(line.taxable, cur) + '</td><td class="tax-cell">' + formatItemTax(line, b, cur) + '</td>' +
+          '<td class="num">' + U.formatMoney(line.total, cur) + '</td></tr>';
+      }).join('');
+      var chargeRows = (r.charges || []).map(function (charge) {
+        var taxHtml = charge.tax > 0.005
+          ? '<div class="tax-line"><span>GST @ ' + U.formatPct(charge.taxRate) + '</span><b>' + U.formatMoney(charge.tax, cur) + '</b></div>'
+          : '<span class="muted">—</span>';
+        return '<tr class="charge-row"><td class="particular"><b>' + esc(charge.label || 'Additional charge') + '</b><small>Additional charge</small></td>' +
+          '<td>—</td><td class="num">—</td><td class="weight">—</td><td class="num">' + U.formatMoney(charge.taxable, cur) +
+          '</td><td class="tax-cell">' + taxHtml + '</td><td class="num">' + U.formatMoney(charge.total, cur) + '</td></tr>';
+      }).join('');
+      if (!itemRows) itemRows = '<tr><td colspan="7" class="empty-items">No jewellery line items saved on this invoice.</td></tr>';
+      var componentRows = (r.taxSplit || []).map(function (part) {
+        return '<div class="invoice-total-row"><span>' + esc(part.label) + '</span><b>' + U.formatMoney(part.amount, cur) + '</b></div>';
+      }).join('');
+      return '<section class="invoice-block"><div class="invoice-heading"><div><span class="eyebrow">GST TAX INVOICE</span><h3>' + esc(b.invoiceNo || 'Invoice') + '</h3></div>' +
+        '<div class="invoice-date"><small>Invoice date</small><b>' + esc(U.formatDate(b.date)) + '</b></div></div>' +
+        '<div class="party-band"><div><small>Customer / party</small><b>' + esc(customer.name || 'Walk-in') + '</b></div><div><small>Customer GSTIN</small><b>' + esc(customer.gstin || '—') + '</b></div></div>' +
+        '<table class="items-table"><colgroup><col style="width:24%"><col style="width:9%"><col style="width:7%"><col style="width:15%"><col style="width:14%"><col style="width:17%"><col style="width:14%"></colgroup>' +
+        '<thead><tr><th>Particulars / jewellery</th><th>HSN</th><th class="num">Qty / pcs</th><th>Weight</th><th class="num">Taxable</th><th>GST breakup</th><th class="num">Line total</th></tr></thead><tbody>' + itemRows + chargeRows + '</tbody></table>' +
+        '<div class="invoice-bottom"><div class="metal-note">Gold, silver and other metal weights are listed per item above. Exchange/advance is not treated as a sold jewellery item.</div>' +
+        '<div class="invoice-totals"><div class="invoice-total-row"><span>Total taxable value</span><b>' + U.formatMoney(r.taxable, cur) + '</b></div>' + componentRows +
+        '<div class="invoice-total-row"><span>Total GST</span><b>' + U.formatMoney(r.tax, cur) + '</b></div><div class="invoice-total-row grand"><span>Invoice grand total</span><b>' + U.formatMoney(r.grandTotal, cur) + '</b></div></div></div></section>';
+    }).join('');
+
+    var shop = state.settings || {};
+    var shopName = shop.shopName || 'GoldenBill';
+    var logoHtml = shop.logo
+      ? '<img class="shop-logo" src="' + esc(shop.logo) + '" alt="Shop logo">'
+      : '<div class="shop-logo shop-logo-fallback">GB</div>';
+    var addressHtml = esc(shop.address || '').replace(/\n/g, '<br>');
+    var masthead = '<header class="masthead">' + logoHtml + '<div class="shop-info"><h1>' + esc(shopName) + '</h1>' +
+      (shop.tagline ? '<p class="tagline">' + esc(shop.tagline) + '</p>' : '') +
+      (addressHtml ? '<p>' + addressHtml + '</p>' : '') +
+      ([shop.phone, shop.email, shop.website].filter(Boolean).length ? '<p>' + [shop.phone, shop.email, shop.website].filter(Boolean).map(esc).join(' &nbsp;·&nbsp; ') + '</p>' : '') +
+      (shop.gstin ? '<p><b>GSTIN:</b> ' + esc(shop.gstin) + (shop.pan ? ' &nbsp; <b>PAN:</b> ' + esc(shop.pan) : '') + '</p>' : shop.pan ? '<p><b>PAN:</b> ' + esc(shop.pan) + '</p>' : '') +
+      '</div></header>';
+
+    if (!Object.keys(groups).length) groups[state.settings.currency || 'INR'] = { taxable: 0, tax: 0, invoiceTotal: 0, components: {}, count: 0 };
+    var currencyTotals = Object.keys(groups).sort().map(function (cur) {
+      var group = groups[cur];
+      var componentRows = Object.keys(group.components).sort().map(function (label) {
+        return '<div class="total-row"><span>Add: ' + esc(label) + '</span><b>' + U.formatMoney(group.components[label], cur) + '</b></div>';
+      }).join('');
+      return '<section class="currency-total"><div class="currency-heading">' + esc(cur) + ' · ' + group.count + (group.count === 1 ? ' GST invoice' : ' GST invoices') + '</div>' +
+        '<div class="total-row"><span>Total taxable value</span><b>' + U.formatMoney(group.taxable, cur) + '</b></div>' + componentRows +
+        '<div class="total-row"><span>Total GST</span><b>' + U.formatMoney(group.tax, cur) + '</b></div>' +
+        '<div class="total-row total-grand"><span>Period invoice total</span><b>' + U.formatMoney(group.invoiceTotal, cur) + '</b></div>' +
+        '<div class="amount-words"><small>Total amount in words</small><b>' + esc(U.amountInWords(group.invoiceTotal, cur)) + '</b></div></section>';
+    }).join('');
+    var metalSummary = Object.keys(metalTotals).sort().map(function (category) {
+      var m = metalTotals[category];
+      return '<tr><td><b>' + esc(category) + '</b></td><td class="num">' + U.formatWeight(m.pieces) + '</td><td class="num">' +
+        U.formatWeight(m.gross) + ' g</td><td class="num">' + U.formatWeight(m.net) + ' g</td><td class="num">' + U.formatWeight(m.fine) + ' g</td></tr>';
+    }).join('');
+    var metalSummaryHtml = metalSummary ? '<section class="metal-summary"><h3>Period jewellery &amp; metal summary</h3><p>GST Tax Invoices in this report · quantity and weight by metal category</p>' +
+      '<table class="metal-table"><thead><tr><th>Metal / category</th><th class="num">Pieces</th><th class="num">Gross weight</th><th class="num">Net weight</th><th class="num">Fine weight</th></tr></thead><tbody>' + metalSummary + '</tbody></table>' +
+      '<p class="metal-foot">Weights are taken from saved invoice line items; exchanged old jewellery is excluded from sold-item totals.</p></section>' : '';
+
+    return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>GST Sales Register — ' + esc(shopName) + '</title><style>' +
+      '@page{size:A4 portrait;margin:9mm}*{box-sizing:border-box}html,body{margin:0;padding:0}body{font:9px Arial,Helvetica,sans-serif;color:#17212d;background:#fff;line-height:1.3}.page{width:100%;margin:0 auto}.title-band{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;min-height:44px;padding:6px 9px;background:#c9dbf2;border:1px solid #202a36;color:#152538}.title-band .tax-word{font-size:9px;font-weight:700;letter-spacing:1px}.title-band h2{margin:0;text-align:center;font-size:15px;letter-spacing:.5px}.copy-label{text-align:right;font-size:8px;font-weight:700}.copy-label small{display:block;font-weight:400}.masthead{display:flex;align-items:center;justify-content:center;gap:12px;padding:10px 6px;text-align:center}.shop-logo{width:48px;height:48px;object-fit:contain;flex:none}.shop-logo-fallback{display:grid;place-items:center;border:2px solid #b8873b;border-radius:50%;color:#8a5d1d;font-size:16px;font-weight:800}.shop-info h1{margin:0;font-size:21px;line-height:1.1;letter-spacing:.4px;text-transform:uppercase}.shop-info p{margin:2px 0 0;font-size:8px;color:#344252}.shop-info .tagline{font-weight:700;color:#465568}.document-title{border:1px solid #253344;padding:6px 8px;font-size:11px;font-weight:800;letter-spacing:.3px}.document-title span{float:right;font-size:8px;font-weight:600;letter-spacing:0}.period-panel{display:grid;grid-template-columns:1fr 1fr;gap:0;margin:8px 0;border:1px solid #253344}.period-panel div{padding:6px 8px;min-height:36px}.period-panel div+div{border-left:1px solid #253344}.period-panel small{display:block;color:#596777;font-size:7px;text-transform:uppercase;letter-spacing:.5px}.period-panel b{display:block;margin-top:2px;font-size:9px}.invoice-block{margin:10px 0 12px;border:1px solid #526273;break-inside:avoid;page-break-inside:avoid}.invoice-heading{display:flex;justify-content:space-between;align-items:center;padding:6px 8px;background:#eaf0f7;border-bottom:1px solid #526273}.invoice-heading h3{margin:1px 0 0;font-size:11px}.eyebrow,.invoice-date small{display:block;font-size:7px;color:#536478;text-transform:uppercase;letter-spacing:.5px}.invoice-date{text-align:right}.invoice-date b{font-size:9px}.party-band{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid #8290a0}.party-band div{padding:5px 8px}.party-band div+div{border-left:1px solid #8290a0}.party-band small{display:block;color:#596777;font-size:7px;text-transform:uppercase}.party-band b{display:block;margin-top:2px;font-size:8px;overflow-wrap:anywhere}.items-table,.metal-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:7px}.items-table th,.items-table td,.metal-table th,.metal-table td{border:1px solid #9aa5b2;padding:4px 3px;vertical-align:top;overflow-wrap:anywhere}.items-table thead th,.metal-table thead th{background:#f2f5f8;text-align:left;font-size:7px;line-height:1.2}.items-table th.num,.items-table td.num,.metal-table th.num,.metal-table td.num{text-align:right;white-space:nowrap}.items-table tbody tr,.metal-table tbody tr{break-inside:avoid;page-break-inside:avoid}.particular b{display:block;font-size:7px}.particular small{display:block;margin-top:2px;color:#596777;font-size:6.5px}.weight span{display:block;white-space:nowrap;font-size:6.5px}.tax-line{display:flex;justify-content:space-between;gap:2px;white-space:nowrap;font-size:6.2px}.tax-line b{font-weight:600}.charge-row{background:#fbfcfd}.empty-items{text-align:center;color:#596777;padding:10px!important}.invoice-bottom{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:6px}.metal-note{max-width:42%;padding:5px;color:#5b6878;font-size:6.5px}.invoice-totals{width:58%;border:1px solid #657386}.invoice-total-row,.total-row{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:3px 6px;border-bottom:1px solid #d5dce4;font-size:7px}.invoice-total-row b,.total-row b{text-align:right;white-space:nowrap}.invoice-total-row.grand,.total-grand{background:#c9dbf2;border-bottom:0;font-size:9px;font-weight:800}.invoice-total-row.grand b,.total-grand b{font-size:9px}.metal-summary{margin:15px 0;break-inside:avoid;page-break-inside:avoid}.metal-summary h3{margin:0 0 2px;font-size:11px}.metal-summary p{margin:0 0 6px;color:#596777;font-size:7px}.metal-foot{margin-top:5px!important;font-size:6.5px!important}.currency-total{width:min(100%,300px);margin:10px 0 0 auto;border:1px solid #657386;break-inside:avoid;page-break-inside:avoid}.currency-heading{padding:5px 7px;background:#f2f5f8;border-bottom:1px solid #657386;font-weight:700}.amount-words{padding:5px 7px;border-top:1px solid #9aa5b2}.amount-words small,.amount-words b{display:block}.amount-words small{font-size:7px;font-style:italic;text-decoration:underline}.amount-words b{margin-top:2px;font-size:7px;font-style:italic}.footer-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:22px;break-inside:avoid}.signature{padding-top:20px;border-bottom:1px solid #758397;font-size:7px}.signature:last-child{text-align:right}.fineprint{margin-top:9px;color:#637184;font-size:6.5px;text-align:center}.muted{color:#657386}@media print{thead{display:table-header-group}.invoice-block{break-inside:avoid;page-break-inside:avoid}.metal-summary,.currency-total,.footer-grid{break-inside:avoid;page-break-inside:avoid}}' +
+      '</style></head><body><main class="page"><div class="title-band"><span class="tax-word">TAX</span><h2>GST SALES REGISTER</h2><span class="copy-label">FILING COPY<small>Generated ' + esc(U.formatDate(U.todayISO())) + '</small></span></div>' +
+      masthead + '<div class="document-title">GST TAX INVOICE DETAIL <span>' + bills.length + (bills.length === 1 ? ' INVOICE' : ' INVOICES') + '</span></div>' +
+      '<div class="period-panel"><div><small>Reporting period</small><b>' + esc(U.formatDate(from)) + ' — ' + esc(U.formatDate(to)) + '</b></div><div><small>Report date / shop GSTIN</small><b>' + esc(U.formatDate(U.todayISO())) + (shop.gstin ? ' · ' + esc(shop.gstin) : '') + '</b></div></div>' +
+      (invoiceSections || '<div class="empty-state">No GST Tax Invoices were found for this period.</div>') + metalSummaryHtml + currencyTotals +
+      '<div class="footer-grid"><div class="signature">Prepared / checked by</div><div class="signature">Authorised signatory</div></div>' +
+      '<p class="fineprint">GST Tax Invoices only. Estimates and non-GST bills are excluded. Item quantities and weights are reproduced from saved invoices; reconcile with your books before filing.</p></main></body></html>';
+  }
+
+  function generateGstReport() {
+    var from, to;
+    if ($('#gstPeriodMode').value === 'filing') {
+      var period = nextQuarterPeriod($('#gstPreviousFilingDate').value);
+      if (!period) { toast('Enter a valid previous filing date', true); return; }
+      from = period.from; to = period.to;
+    } else {
+      from = $('#gstFromDate').value; to = $('#gstToDate').value;
+      if (!gstReportDate(from) || !gstReportDate(to) || from > to) { toast('Choose a valid start and end date', true); return; }
+    }
+    var bills = S.getBills().map(function (bill) { return { bill: bill, result: C.computeBill(bill) }; }).filter(function (x) {
+      var b = x.bill;
+      return b.docType !== 'estimate' && b.date >= from && b.date <= to &&
+        (b.tax.type === 'gst_intra' || b.tax.type === 'gst_inter') && x.result.tax > 0.005;
+    }).sort(function (a, b) { return String(a.bill.date).localeCompare(String(b.bill.date)) || String(a.bill.invoiceNo).localeCompare(String(b.bill.invoiceNo)); });
+    $('#gstReportStatus').textContent = bills.length + (bills.length === 1 ? ' invoice' : ' invoices') + ' · ' + U.formatDate(from) + ' – ' + U.formatDate(to);
+    var html = gstReportHtml(bills, from, to);
+    var plugin = nativeBackupPlugin();
+    if (plugin && typeof plugin.printInvoice === 'function') {
+      plugin.printInvoice({ html: html, jobName: 'GST-sales-register-' + from + '-to-' + to, paper: 'a4' }).then(function () {
+        toast('GST register ready — choose Save as PDF in the printer panel');
+      }).catch(function (err) { toast((err && err.message) || 'Could not open the GST PDF printer', true); });
+      return;
+    }
+    var reportWindow = window.open('', '_blank');
+    if (!reportWindow) { toast('Allow pop-ups to generate the GST PDF', true); return; }
+    reportWindow.document.open(); reportWindow.document.write(html); reportWindow.document.close();
+    setTimeout(function () { reportWindow.focus(); reportWindow.print(); }, 350);
+    toast('GST register opened — choose Save as PDF in the print dialog');
+  }
+
   function renderHistory() {
     var q = $('#histSearch').value.trim().toLowerCase();
     var f = $('#histFilter').value;
@@ -751,6 +964,41 @@
       '<div class="stat"><b>' + U.formatMoney(stats.sales, cur) + '</b><span>Total billed</span></div>' +
       '<div class="stat"><b>' + U.formatMoney(stats.month, cur) + '</b><span>This month</span></div>' +
       '<div class="stat"><b style="color:' + (stats.due > 0 ? 'var(--red)' : 'inherit') + '">' + U.formatMoney(stats.due, cur) + '</b><span>Outstanding</span></div>';
+
+    var today = U.todayISO();
+    var year = today.slice(0, 4), monthKey = today.slice(0, 7);
+    var periods = [
+      { label: 'Today', matches: function (date) { return date === today; } },
+      { label: 'This month', matches: function (date) { return date.slice(0, 7) === monthKey; } },
+      { label: 'This year', matches: function (date) { return date.slice(0, 4) === year; } }
+    ];
+    var periodValues = periods.map(function (period) {
+      var amounts = {};
+      all.forEach(function (x) {
+        var b = x.bill, date = String(b.date || '').slice(0, 10);
+        if (!period.matches(date)) return;
+        var currency = b.currency || state.settings.currency || 'INR';
+        if (!amounts[currency]) amounts[currency] = { gst: 0, noGst: 0, total: 0 };
+        var hasGst = b.docType !== 'estimate' && b.tax &&
+          (b.tax.type === 'gst_intra' || b.tax.type === 'gst_inter') && x.r.tax > 0.005;
+        var value = U.num(x.r.netPayable);
+        amounts[currency][hasGst ? 'gst' : 'noGst'] += value;
+        amounts[currency].total += value;
+      });
+      return { label: period.label, amounts: amounts };
+    });
+    var formatSalesByCurrency = function (amounts, key) {
+      var currencies = Object.keys(amounts).sort();
+      if (!currencies.length) return '<span class="muted">—</span>';
+      return currencies.map(function (currency) {
+        return '<span class="sales-amount"><small>' + esc(currency) + '</small>' + U.formatMoney(amounts[currency][key], currency) + '</span>';
+      }).join('');
+    };
+    $('#salesSummaryBody').innerHTML = periodValues.map(function (row) {
+      return '<tr><th scope="row">' + row.label + '</th><td class="r">' + formatSalesByCurrency(row.amounts, 'gst') +
+        '</td><td class="r">' + formatSalesByCurrency(row.amounts, 'noGst') + '</td><td class="r sales-total-cell">' +
+        formatSalesByCurrency(row.amounts, 'total') + '</td></tr>';
+    }).join('');
 
     var tbody = $('#histTable tbody');
     tbody.innerHTML = rows.map(function (x) {
@@ -1169,6 +1417,7 @@
     $$('.seg-btn[data-doctype]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         state.bill.docType = btn.dataset.doctype;
+        normalizeTaxForDocumentType(state.bill.docType);
         $$('.seg-btn[data-doctype]').forEach(function (b) { b.classList.toggle('is-active', b === btn); });
         updateInvoicePlaceholder();
         recalc();
@@ -1265,7 +1514,7 @@
     // Discount / tax
     $('#f-discountValue').addEventListener('input', function () { state.bill.discountValue = U.num(this.value); recalc(); });
     $('#f-discountType').addEventListener('input', function () { state.bill.discountType = this.value; recalc(); });
-    $('#f-taxType').addEventListener('input', function () { state.bill.tax.type = this.value; recalc(); });
+    $('#f-taxType').addEventListener('input', function () { state.bill.tax.type = this.value; normalizeTaxForDocumentType(state.bill.docType); recalc(); });
     $('#f-taxRate').addEventListener('input', function () { state.bill.tax.rate = U.num(this.value); recalc(); });
     $('#f-taxInclusive').addEventListener('change', function () { state.bill.tax.inclusive = this.checked; recalc(); });
     $('#f-roundOff').addEventListener('change', function () { state.bill.roundOff = this.checked; recalc(); });
@@ -1322,6 +1571,9 @@
     $('#histFilter').addEventListener('change', renderHistory);
     $('#histTable').addEventListener('click', onHistoryClick);
     $('#exportCsvBtn').addEventListener('click', exportCsv);
+    $('#gstPeriodMode').addEventListener('change', updateGstPeriodFields);
+    $('#gstPreviousFilingDate').addEventListener('input', updateGstPeriodFields);
+    $('#generateGstReportBtn').addEventListener('click', generateGstReport);
 
     // Rates
     $('#saveRatesBtn').addEventListener('click', saveRates);
