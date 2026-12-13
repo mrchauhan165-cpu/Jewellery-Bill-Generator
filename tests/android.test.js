@@ -179,6 +179,18 @@ test('android theme keeps the bar strips white with dark icons', () => {
   assert.doesNotMatch(base, /windowLightNavigationBar/);
 });
 
+test('native launch splash shows Manish portrait credit while GoldenBill starts', () => {
+  const activity = read('android', 'app', 'src', 'main', 'java', 'com', 'jewellerybill', 'generator', 'MainActivity.java');
+  const portrait = path.join(ROOT, 'android', 'app', 'src', 'main', 'res', 'drawable-nodpi', 'manish_portrait.jpg');
+  assert.match(activity, /showCreatorSplash\(content\)/);
+  assert.match(activity, /R\.drawable\.manish_portrait/);
+  assert.match(activity, /R\.mipmap\.ic_launcher_round/);
+  assert.match(activity, /Made by Manish/);
+  assert.match(activity, /setDuration\(220\)/);
+  assert.match(activity, /2400L/);
+  assert.ok(fs.existsSync(portrait), 'compressed creator portrait is bundled as a native splash asset');
+});
+
 test('Android backup uses the system picker for Drive or local JSON files', () => {
   const plugin = read('android', 'app', 'src', 'main', 'java', 'com', 'jewellerybill', 'generator', 'DriveBackupPlugin.java');
   const activity = read('android', 'app', 'src', 'main', 'java', 'com', 'jewellerybill', 'generator', 'MainActivity.java');

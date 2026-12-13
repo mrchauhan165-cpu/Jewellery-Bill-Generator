@@ -273,6 +273,11 @@ test('GST filing PDF uses a formal portrait invoice-style register layout', { sk
   bill.items[0].description = 'Gold bangle';
   bill.items[0].grossWeight = 2;
   bill.items[0].rate = 10000;
+  const silverItem = window.JBCalc.newItem({
+    description: 'Silver chain', category: 'Silver', purity: '925 Silver', hsn: '7113',
+    qty: 1, grossWeight: 3, lessWeight: 1, rate: 2500
+  });
+  bill.items.push(silverItem);
   window.JBStore.saveBill(bill);
 
   let reportHtml = '';
@@ -286,11 +291,19 @@ test('GST filing PDF uses a formal portrait invoice-style register layout', { sk
   document.querySelector('#generateGstReportBtn').click();
   assert.ok(reportHtml.includes('@page{size:A4 portrait'));
   assert.match(reportHtml, /GST SALES REGISTER/);
-  assert.match(reportHtml, /GST TAX INVOICE SUMMARY/);
-  assert.match(reportHtml, /Invoice \/ date/);
-  assert.match(reportHtml, /Party \/ GSTIN/);
+  assert.match(reportHtml, /GST TAX INVOICE DETAIL/);
+  assert.match(reportHtml, /Invoice date/);
+  assert.match(reportHtml, /Customer \/ party/);
+  assert.match(reportHtml, /Particulars \/ jewellery/);
+  assert.match(reportHtml, /HSN/);
+  assert.ok(reportHtml.includes('Gross 2.000 g'));
+  assert.ok(reportHtml.includes('Net 2.000 g'));
   assert.ok(reportHtml.includes('CGST @ 1.5%'));
-  assert.match(reportHtml, /Grand total/);
+  assert.match(reportHtml, /Period jewellery &amp; metal summary/);
+  assert.ok(reportHtml.includes('<td><b>Gold</b></td>'));
+  assert.ok(reportHtml.includes('<td><b>Silver</b></td>'));
+  assert.match(reportHtml, /Silver chain/);
+  assert.match(reportHtml, /grand total/i);
   assert.match(reportHtml, /Asha Sharma/);
   assert.deepEqual(errors, []);
 });

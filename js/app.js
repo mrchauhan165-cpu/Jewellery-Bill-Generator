@@ -790,27 +790,71 @@
   }
 
   function gstReportHtml(bills, from, to) {
-    var groups = {};
-    bills.forEach(function (x) {
-      var b = x.bill, r = x.result, c = b.customer || {};
+    var groups = {}, metalTotals = {};
+    var formatItemTax = function (line, bill, cur) {
+      var tax = U.num(line.tax);
+      if (tax <= 0.005) return '<span class="muted">—</span>';
+      var rate = U.num(line.taxRate);
+      if (bill.tax.type === 'gst_intra') {
+        return '<div class="tax-line"><span>CGST @ ' + U.formatPct(rate / 2) + '</span><b>' + U.formatMoney(tax / 2, cur) + '</b></div>' +
+          '<div class="tax-line"><span>SGST @ ' + U.formatPct(rate / 2) + '</span><b>' + U.formatMoney(tax / 2, cur) + '</b></div>';
+      }
+      return '<div class="tax-line"><span>IGST @ ' + U.formatPct(rate) + '</span><b>' + U.formatMoney(tax, cur) + '</b></div>';
+    };
+
+    var invoiceSections = bills.map(function (x) {
+      var b = x.bill, r = x.result, customer = b.customer || {};
       var cur = b.currency || state.settings.currency || 'INR';
-      if (!groups[cur]) groups[cur] = { rows: [], taxable: 0, tax: 0, invoiceTotal: 0, components: {}, count: 0 };
-      var group = groups[cur];
-      group.count++;
+      var group = groups[cur] || (groups[cur] = { taxable: 0, tax: 0, invoiceTotal: 0, components: {}, count: 0 });
       group.taxable += U.num(r.taxable);
       group.tax += U.num(r.tax);
       group.invoiceTotal += U.num(r.grandTotal);
-      var split = r.taxSplit || [];
-      split.forEach(function (part) { group.components[part.label] = (group.components[part.label] || 0) + U.num(part.amount); });
-      var splitHtml = split.length ? split.map(function (part) {
-        return '<div class="gst-component"><span>' + esc(part.label) + '</span><b>' + U.formatMoney(part.amount, cur) + '</b></div>';
-      }).join('') : '<span class="muted">GST included</span>';
-      group.rows.push('<tr><td class="invoice-cell"><b>' + esc(b.invoiceNo || '—') + '</b><small>' + esc(U.formatDate(b.date)) + '</small></td>' +
-        '<td class="party-cell"><b>' + esc(c.name || 'Walk-in') + '</b><small>GSTIN: ' + esc(c.gstin || '—') + '</small></td>' +
-        '<td class="num">' + U.formatMoney(r.taxable, cur) + '</td><td class="gst-breakup">' + splitHtml + '</td>' +
-        '<td class="num">' + U.formatMoney(r.tax, cur) + '</td><td class="num invoice-total">' + U.formatMoney(r.grandTotal, cur) + '</td></tr>');
-    });
-    if (!Object.keys(groups).length) groups[state.settings.currency || 'INR'] = { rows: [], taxable: 0, tax: 0, invoiceTotal: 0, components: {}, count: 0 };
+      group.count++;
+      (r.taxSplit || []).forEach(function (part) {
+        group.components[part.label] = (group.components[part.label] || 0) + U.num(part.amount);
+      });
+      (r.metals || []).forEach(function (metal) {
+        var key = metal.category || 'Other';
+        if (!metalTotals[key]) metalTotals[key] = { pieces: 0, gross: 0, net: 0, fine: 0 };
+        metalTotals[key].pieces += U.num(metal.pieces);
+        metalTotals[key].gross += U.num(metal.gross);
+        metalTotals[key].net += U.num(metal.net);
+        metalTotals[key].fine += U.num(metal.fine);
+      });
+
+      var itemRows = (b.items || []).map(function (item, index) {
+        var line = (r.lines || [])[index] || {};
+        var qty = U.num(line.qty) || U.num(item.qty) || 1;
+        var qtyLabel = Number.isInteger(qty) ? String(qty) : U.formatWeight(qty);
+        var description = item.description || item.category || 'Jewellery item';
+        var metal = [item.category, item.purity].filter(Boolean).join(' · ');
+        return '<tr><td class="particular"><b>' + esc(description) + '</b><small>' + esc(metal || 'Jewellery') + '</small></td>' +
+          '<td>' + esc(item.hsn || '—') + '</td><td class="num">' + esc(qtyLabel) + '</td>' +
+          '<td class="weight"><span>Gross ' + U.formatWeight(line.grossWeight) + ' g</span><span>Net ' + U.formatWeight(line.netWeight) + ' g</span></td>' +
+          '<td class="num">' + U.formatMoney(line.taxable, cur) + '</td><td class="tax-cell">' + formatItemTax(line, b, cur) + '</td>' +
+          '<td class="num">' + U.formatMoney(line.total, cur) + '</td></tr>';
+      }).join('');
+      var chargeRows = (r.charges || []).map(function (charge) {
+        var taxHtml = charge.tax > 0.005
+          ? '<div class="tax-line"><span>GST @ ' + U.formatPct(charge.taxRate) + '</span><b>' + U.formatMoney(charge.tax, cur) + '</b></div>'
+          : '<span class="muted">—</span>';
+        return '<tr class="charge-row"><td class="particular"><b>' + esc(charge.label || 'Additional charge') + '</b><small>Additional charge</small></td>' +
+          '<td>—</td><td class="num">—</td><td class="weight">—</td><td class="num">' + U.formatMoney(charge.taxable, cur) +
+          '</td><td class="tax-cell">' + taxHtml + '</td><td class="num">' + U.formatMoney(charge.total, cur) + '</td></tr>';
+      }).join('');
+      if (!itemRows) itemRows = '<tr><td colspan="7" class="empty-items">No jewellery line items saved on this invoice.</td></tr>';
+      var componentRows = (r.taxSplit || []).map(function (part) {
+        return '<div class="invoice-total-row"><span>' + esc(part.label) + '</span><b>' + U.formatMoney(part.amount, cur) + '</b></div>';
+      }).join('');
+      return '<section class="invoice-block"><div class="invoice-heading"><div><span class="eyebrow">GST TAX INVOICE</span><h3>' + esc(b.invoiceNo || 'Invoice') + '</h3></div>' +
+        '<div class="invoice-date"><small>Invoice date</small><b>' + esc(U.formatDate(b.date)) + '</b></div></div>' +
+        '<div class="party-band"><div><small>Customer / party</small><b>' + esc(customer.name || 'Walk-in') + '</b></div><div><small>Customer GSTIN</small><b>' + esc(customer.gstin || '—') + '</b></div></div>' +
+        '<table class="items-table"><colgroup><col style="width:24%"><col style="width:9%"><col style="width:7%"><col style="width:15%"><col style="width:14%"><col style="width:17%"><col style="width:14%"></colgroup>' +
+        '<thead><tr><th>Particulars / jewellery</th><th>HSN</th><th class="num">Qty / pcs</th><th>Weight</th><th class="num">Taxable</th><th>GST breakup</th><th class="num">Line total</th></tr></thead><tbody>' + itemRows + chargeRows + '</tbody></table>' +
+        '<div class="invoice-bottom"><div class="metal-note">Gold, silver and other metal weights are listed per item above. Exchange/advance is not treated as a sold jewellery item.</div>' +
+        '<div class="invoice-totals"><div class="invoice-total-row"><span>Total taxable value</span><b>' + U.formatMoney(r.taxable, cur) + '</b></div>' + componentRows +
+        '<div class="invoice-total-row"><span>Total GST</span><b>' + U.formatMoney(r.tax, cur) + '</b></div><div class="invoice-total-row grand"><span>Invoice grand total</span><b>' + U.formatMoney(r.grandTotal, cur) + '</b></div></div></div></section>';
+    }).join('');
 
     var shop = state.settings || {};
     var shopName = shop.shopName || 'GoldenBill';
@@ -825,28 +869,35 @@
       (shop.gstin ? '<p><b>GSTIN:</b> ' + esc(shop.gstin) + (shop.pan ? ' &nbsp; <b>PAN:</b> ' + esc(shop.pan) : '') + '</p>' : shop.pan ? '<p><b>PAN:</b> ' + esc(shop.pan) + '</p>' : '') +
       '</div></header>';
 
-    var currencySections = Object.keys(groups).sort().map(function (cur) {
-      var g = groups[cur];
-      var componentRows = Object.keys(g.components).sort().map(function (label) {
-        return '<div class="summary-row"><span>Add: ' + esc(label) + '</span><b>' + U.formatMoney(g.components[label], cur) + '</b></div>';
+    if (!Object.keys(groups).length) groups[state.settings.currency || 'INR'] = { taxable: 0, tax: 0, invoiceTotal: 0, components: {}, count: 0 };
+    var currencyTotals = Object.keys(groups).sort().map(function (cur) {
+      var group = groups[cur];
+      var componentRows = Object.keys(group.components).sort().map(function (label) {
+        return '<div class="total-row"><span>Add: ' + esc(label) + '</span><b>' + U.formatMoney(group.components[label], cur) + '</b></div>';
       }).join('');
-      var body = g.rows.length
-        ? '<table class="register"><colgroup><col style="width:15%"><col style="width:21%"><col style="width:16%"><col style="width:24%"><col style="width:11%"><col style="width:13%"></colgroup><thead><tr><th>Invoice / date</th><th>Party / GSTIN</th><th class="num">Taxable value</th><th>GST breakup</th><th class="num">GST total</th><th class="num">Invoice total</th></tr></thead><tbody>' + g.rows.join('') + '</tbody></table>'
-        : '<div class="empty-state">No GST Tax Invoices were found for this period.</div>';
-      return '<section class="currency-section"><div class="section-label"><span>Currency</span><b>' + esc(cur) + '</b><span class="invoice-count">' + g.count + (g.count === 1 ? ' invoice' : ' invoices') + '</span></div>' + body +
-        '<div class="totals"><div class="summary-row"><span>Total taxable value</span><b>' + U.formatMoney(g.taxable, cur) + '</b></div>' + componentRows +
-        '<div class="summary-row"><span>Total GST</span><b>' + U.formatMoney(g.tax, cur) + '</b></div>' +
-        '<div class="summary-row grand-total"><span>Grand total</span><b>' + U.formatMoney(g.invoiceTotal, cur) + '</b></div>' +
-        '<div class="amount-words"><span>Total amount (' + esc(cur) + ', in words)</span><b>' + esc(U.amountInWords(g.invoiceTotal, cur)) + '</b></div></div></section>';
+      return '<section class="currency-total"><div class="currency-heading">' + esc(cur) + ' · ' + group.count + (group.count === 1 ? ' GST invoice' : ' GST invoices') + '</div>' +
+        '<div class="total-row"><span>Total taxable value</span><b>' + U.formatMoney(group.taxable, cur) + '</b></div>' + componentRows +
+        '<div class="total-row"><span>Total GST</span><b>' + U.formatMoney(group.tax, cur) + '</b></div>' +
+        '<div class="total-row total-grand"><span>Period invoice total</span><b>' + U.formatMoney(group.invoiceTotal, cur) + '</b></div>' +
+        '<div class="amount-words"><small>Total amount in words</small><b>' + esc(U.amountInWords(group.invoiceTotal, cur)) + '</b></div></section>';
     }).join('');
+    var metalSummary = Object.keys(metalTotals).sort().map(function (category) {
+      var m = metalTotals[category];
+      return '<tr><td><b>' + esc(category) + '</b></td><td class="num">' + U.formatWeight(m.pieces) + '</td><td class="num">' +
+        U.formatWeight(m.gross) + ' g</td><td class="num">' + U.formatWeight(m.net) + ' g</td><td class="num">' + U.formatWeight(m.fine) + ' g</td></tr>';
+    }).join('');
+    var metalSummaryHtml = metalSummary ? '<section class="metal-summary"><h3>Period jewellery &amp; metal summary</h3><p>GST Tax Invoices in this report · quantity and weight by metal category</p>' +
+      '<table class="metal-table"><thead><tr><th>Metal / category</th><th class="num">Pieces</th><th class="num">Gross weight</th><th class="num">Net weight</th><th class="num">Fine weight</th></tr></thead><tbody>' + metalSummary + '</tbody></table>' +
+      '<p class="metal-foot">Weights are taken from saved invoice line items; exchanged old jewellery is excluded from sold-item totals.</p></section>' : '';
 
     return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>GST Sales Register — ' + esc(shopName) + '</title><style>' +
-      '@page{size:A4 portrait;margin:10mm}*{box-sizing:border-box}html,body{margin:0;padding:0}body{font:10px Arial,Helvetica,sans-serif;color:#17212d;background:#fff;line-height:1.35}.page{width:100%;margin:0 auto}.title-band{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;min-height:48px;padding:7px 10px;background:#c9dbf2;border:1px solid #202a36;color:#152538}.title-band .tax-word{font-size:10px;font-weight:700;letter-spacing:1.2px}.title-band h2{margin:0;text-align:center;font-size:17px;letter-spacing:.6px}.copy-label{text-align:right;font-size:9px;font-weight:700}.copy-label small{display:block;font-weight:400}.masthead{display:flex;align-items:center;justify-content:center;gap:14px;padding:14px 8px 12px;text-align:center}.shop-logo{width:56px;height:56px;object-fit:contain;flex:none}.shop-logo-fallback{display:grid;place-items:center;border:2px solid #b8873b;border-radius:50%;color:#8a5d1d;font-size:18px;font-weight:800}.shop-info h1{margin:0;font-size:24px;line-height:1.1;letter-spacing:.4px;text-transform:uppercase}.shop-info p{margin:3px 0 0;font-size:9px;color:#344252}.shop-info .tagline{font-weight:700;color:#465568}.document-title{border:1px solid #253344;padding:7px 9px;font-size:13px;font-weight:800;letter-spacing:.4px}.document-title span{float:right;font-size:9px;font-weight:600;letter-spacing:0}.period-panel{display:grid;grid-template-columns:1fr 1fr;gap:0;margin:10px 0;border:1px solid #253344}.period-panel div{padding:7px 9px;min-height:42px}.period-panel div+div{border-left:1px solid #253344}.period-panel small{display:block;color:#596777;font-size:8px;text-transform:uppercase;letter-spacing:.5px}.period-panel b{display:block;margin-top:2px;font-size:11px}.register{width:100%;border-collapse:collapse;table-layout:fixed;font-size:8px}.register th,.register td{border:1px solid #657386;padding:5px 4px;vertical-align:top;overflow-wrap:anywhere}.register thead th{background:#eaf0f7;text-align:left;font-size:8px;line-height:1.2}.register thead th.num,.register td.num{text-align:right;white-space:nowrap}.register tbody tr{break-inside:avoid;page-break-inside:avoid}.invoice-cell small,.party-cell small{display:block;margin-top:3px;color:#596777;font-size:7.5px}.invoice-total{font-weight:700}.gst-breakup{font-size:7px}.gst-component{display:flex;justify-content:space-between;gap:3px;white-space:nowrap}.gst-component b{font-weight:600}.currency-section{margin-top:10px;break-inside:avoid;page-break-inside:avoid}.section-label{display:flex;align-items:center;gap:7px;margin-bottom:5px;padding:5px 7px;background:#f2f5f8;border:1px solid #c6d0dc}.section-label span:first-child{color:#657386;font-size:8px;text-transform:uppercase;letter-spacing:.5px}.section-label b{font-size:9px}.invoice-count{margin-left:auto;color:#596777;font-size:8px}.empty-state{border:1px solid #657386;padding:16px;text-align:center;color:#596777}.totals{width:min(100%,285px);margin:7px 0 0 auto;border:1px solid #657386}.summary-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:4px 7px;border-bottom:1px solid #d5dce4}.summary-row b{text-align:right;white-space:nowrap}.grand-total{background:#c9dbf2;border-bottom:0;font-size:11px;font-weight:800}.grand-total b{font-size:12px}.amount-words{margin-top:7px;padding:6px 7px;border:1px solid #657386}.amount-words span{display:block;font-size:8px;font-style:italic;text-decoration:underline}.amount-words b{display:block;margin-top:3px;font-size:9px;font-style:italic}.footer-grid{display:grid;grid-template-columns:1fr 1fr;gap:28px;margin-top:24px}.signature{padding-top:22px;border-bottom:1px solid #758397;font-size:8px}.signature:last-child{text-align:right}.fineprint{margin-top:11px;color:#637184;font-size:7.5px;text-align:center}.muted{color:#657386}@media print{.currency-section{break-inside:auto}.section-label,.totals,.footer-grid,.amount-words{break-inside:avoid;page-break-inside:avoid}thead{display:table-header-group}}@media(max-width:600px){body{font-size:9px}.shop-info h1{font-size:20px}.register{font-size:7px}.register th,.register td{padding:4px 3px}.register thead th{font-size:7px}}' +
-      '</style></head><body><main class="page"><div class="title-band"><span class="tax-word">TAX</span><h2>GST SALES REGISTER</h2><span class="copy-label">FILING COPY<small>GoldenBill · Generated ' + esc(U.formatDate(U.todayISO())) + '</small></span></div>' +
-      masthead + '<div class="document-title">GST TAX INVOICE SUMMARY <span>ORIGINAL RECORD · ' + bills.length + ' INVOICES</span></div>' +
-      '<div class="period-panel"><div><small>Reporting period</small><b>' + esc(U.formatDate(from)) + ' — ' + esc(U.formatDate(to)) + '</b></div><div><small>Report date</small><b>' + esc(U.formatDate(U.todayISO())) + '</b></div></div>' +
-      currencySections + '<div class="footer-grid"><div class="signature">Prepared / checked by</div><div class="signature">Authorised signatory</div></div>' +
-      '<p class="fineprint">GST Tax Invoices only. Estimates and non-GST bills are excluded. Generated from saved GoldenBill records; reconcile with your books before filing.</p></main></body></html>';
+      '@page{size:A4 portrait;margin:9mm}*{box-sizing:border-box}html,body{margin:0;padding:0}body{font:9px Arial,Helvetica,sans-serif;color:#17212d;background:#fff;line-height:1.3}.page{width:100%;margin:0 auto}.title-band{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;min-height:44px;padding:6px 9px;background:#c9dbf2;border:1px solid #202a36;color:#152538}.title-band .tax-word{font-size:9px;font-weight:700;letter-spacing:1px}.title-band h2{margin:0;text-align:center;font-size:15px;letter-spacing:.5px}.copy-label{text-align:right;font-size:8px;font-weight:700}.copy-label small{display:block;font-weight:400}.masthead{display:flex;align-items:center;justify-content:center;gap:12px;padding:10px 6px;text-align:center}.shop-logo{width:48px;height:48px;object-fit:contain;flex:none}.shop-logo-fallback{display:grid;place-items:center;border:2px solid #b8873b;border-radius:50%;color:#8a5d1d;font-size:16px;font-weight:800}.shop-info h1{margin:0;font-size:21px;line-height:1.1;letter-spacing:.4px;text-transform:uppercase}.shop-info p{margin:2px 0 0;font-size:8px;color:#344252}.shop-info .tagline{font-weight:700;color:#465568}.document-title{border:1px solid #253344;padding:6px 8px;font-size:11px;font-weight:800;letter-spacing:.3px}.document-title span{float:right;font-size:8px;font-weight:600;letter-spacing:0}.period-panel{display:grid;grid-template-columns:1fr 1fr;gap:0;margin:8px 0;border:1px solid #253344}.period-panel div{padding:6px 8px;min-height:36px}.period-panel div+div{border-left:1px solid #253344}.period-panel small{display:block;color:#596777;font-size:7px;text-transform:uppercase;letter-spacing:.5px}.period-panel b{display:block;margin-top:2px;font-size:9px}.invoice-block{margin:10px 0 12px;border:1px solid #526273;break-inside:avoid;page-break-inside:avoid}.invoice-heading{display:flex;justify-content:space-between;align-items:center;padding:6px 8px;background:#eaf0f7;border-bottom:1px solid #526273}.invoice-heading h3{margin:1px 0 0;font-size:11px}.eyebrow,.invoice-date small{display:block;font-size:7px;color:#536478;text-transform:uppercase;letter-spacing:.5px}.invoice-date{text-align:right}.invoice-date b{font-size:9px}.party-band{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid #8290a0}.party-band div{padding:5px 8px}.party-band div+div{border-left:1px solid #8290a0}.party-band small{display:block;color:#596777;font-size:7px;text-transform:uppercase}.party-band b{display:block;margin-top:2px;font-size:8px;overflow-wrap:anywhere}.items-table,.metal-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:7px}.items-table th,.items-table td,.metal-table th,.metal-table td{border:1px solid #9aa5b2;padding:4px 3px;vertical-align:top;overflow-wrap:anywhere}.items-table thead th,.metal-table thead th{background:#f2f5f8;text-align:left;font-size:7px;line-height:1.2}.items-table th.num,.items-table td.num,.metal-table th.num,.metal-table td.num{text-align:right;white-space:nowrap}.items-table tbody tr,.metal-table tbody tr{break-inside:avoid;page-break-inside:avoid}.particular b{display:block;font-size:7px}.particular small{display:block;margin-top:2px;color:#596777;font-size:6.5px}.weight span{display:block;white-space:nowrap;font-size:6.5px}.tax-line{display:flex;justify-content:space-between;gap:2px;white-space:nowrap;font-size:6.2px}.tax-line b{font-weight:600}.charge-row{background:#fbfcfd}.empty-items{text-align:center;color:#596777;padding:10px!important}.invoice-bottom{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:6px}.metal-note{max-width:42%;padding:5px;color:#5b6878;font-size:6.5px}.invoice-totals{width:58%;border:1px solid #657386}.invoice-total-row,.total-row{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:3px 6px;border-bottom:1px solid #d5dce4;font-size:7px}.invoice-total-row b,.total-row b{text-align:right;white-space:nowrap}.invoice-total-row.grand,.total-grand{background:#c9dbf2;border-bottom:0;font-size:9px;font-weight:800}.invoice-total-row.grand b,.total-grand b{font-size:9px}.metal-summary{margin:15px 0;break-inside:avoid;page-break-inside:avoid}.metal-summary h3{margin:0 0 2px;font-size:11px}.metal-summary p{margin:0 0 6px;color:#596777;font-size:7px}.metal-foot{margin-top:5px!important;font-size:6.5px!important}.currency-total{width:min(100%,300px);margin:10px 0 0 auto;border:1px solid #657386;break-inside:avoid;page-break-inside:avoid}.currency-heading{padding:5px 7px;background:#f2f5f8;border-bottom:1px solid #657386;font-weight:700}.amount-words{padding:5px 7px;border-top:1px solid #9aa5b2}.amount-words small,.amount-words b{display:block}.amount-words small{font-size:7px;font-style:italic;text-decoration:underline}.amount-words b{margin-top:2px;font-size:7px;font-style:italic}.footer-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:22px;break-inside:avoid}.signature{padding-top:20px;border-bottom:1px solid #758397;font-size:7px}.signature:last-child{text-align:right}.fineprint{margin-top:9px;color:#637184;font-size:6.5px;text-align:center}.muted{color:#657386}@media print{thead{display:table-header-group}.invoice-block{break-inside:avoid;page-break-inside:avoid}.metal-summary,.currency-total,.footer-grid{break-inside:avoid;page-break-inside:avoid}}' +
+      '</style></head><body><main class="page"><div class="title-band"><span class="tax-word">TAX</span><h2>GST SALES REGISTER</h2><span class="copy-label">FILING COPY<small>Generated ' + esc(U.formatDate(U.todayISO())) + '</small></span></div>' +
+      masthead + '<div class="document-title">GST TAX INVOICE DETAIL <span>' + bills.length + (bills.length === 1 ? ' INVOICE' : ' INVOICES') + '</span></div>' +
+      '<div class="period-panel"><div><small>Reporting period</small><b>' + esc(U.formatDate(from)) + ' — ' + esc(U.formatDate(to)) + '</b></div><div><small>Report date / shop GSTIN</small><b>' + esc(U.formatDate(U.todayISO())) + (shop.gstin ? ' · ' + esc(shop.gstin) : '') + '</b></div></div>' +
+      (invoiceSections || '<div class="empty-state">No GST Tax Invoices were found for this period.</div>') + metalSummaryHtml + currencyTotals +
+      '<div class="footer-grid"><div class="signature">Prepared / checked by</div><div class="signature">Authorised signatory</div></div>' +
+      '<p class="fineprint">GST Tax Invoices only. Estimates and non-GST bills are excluded. Item quantities and weights are reproduced from saved invoices; reconcile with your books before filing.</p></main></body></html>';
   }
 
   function generateGstReport() {
